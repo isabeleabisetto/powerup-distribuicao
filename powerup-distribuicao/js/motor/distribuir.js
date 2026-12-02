@@ -72,7 +72,7 @@ RC.lerRegra = function (texto, equipe) {
     return p;
   }
   function nomes(s) { return String(s).split(/,|\s+e\s+|\//).map(function (x) { return x.trim(); }).filter(Boolean).map(pessoa); }
-  var r = { cotas: [], claims: {}, ordemClaims: [], restante: [], ausentes: [], citados: [] };
+  var r = { cotas: [], claims: {}, ordemClaims: [], restante: [], ausentes: [], citados: [], geradores: [], conferencia: [] };
   function citar(p) { if (r.citados.indexOf(p) < 0) r.citados.push(p); }
   var linhas = String(texto).split(/\n| \| /).map(function (l) {
     return l.replace(/@board/ig, '').replace(/@\w+/g, '').replace(/\*/g, '').trim();
@@ -94,6 +94,19 @@ RC.lerRegra = function (texto, equipe) {
         .replace(/^(o\s+)?restante\s+(de|do|da|dos|das)\s+/, '').replace(/^(todas?|todos?)\s+(as|os)?\s*/, '').trim();
       if (!it) return;
       if (/^senten/.test(it)) return;                                   // "sentença (de mérito)": coluna que o Maicon escolhe
+      if (/confer/.test(it)) {                                          // v2.9.0: "conferência de saneadores" / "3 saneadores para conferência"
+        var q = it.match(/^(\d+)/);
+        ps.forEach(function (p) {
+          r.conferencia = r.conferencia.filter(function (x) { return x.pessoa !== p; });
+          r.conferencia.push({ pessoa: p, n: q ? parseInt(q[1], 10) : null });
+        });
+        return;
+      }
+      if (/^saneador(\s*\(?\s*gera.*)?$/.test(it)) {                    // v2.9.0: quem gera as minutas (não recebe nada por isso)
+        ps.forEach(function (p) { if (r.geradores.indexOf(p) < 0) r.geradores.push(p); });
+        return;
+      }
+      if (/saneador/.test(it)) throw new Error('item de saneador não reconhecido para ' + ps.join(' e ') + ': "' + item + '" (use "saneador" para quem gera as minutas ou "conferência de saneadores" para quem confere)');
       if (/^(restante|resto|demais)$/.test(it)) { ps.forEach(function (p) { if (r.restante.indexOf(p) < 0) r.restante.push(p); }); return; }
       var mm = it.match(/^(\d+)?\s*([a-z ].*)$/);
       var tipo = mm && RC.tipoDaPalavra(mm[2]);
@@ -106,7 +119,7 @@ RC.lerRegra = function (texto, equipe) {
       }
     });
   });
-  if (!r.cotas.length && !r.ordemClaims.length && !r.restante.length) throw new Error('a regra não indica ninguém');
+  if (!r.cotas.length && !r.ordemClaims.length && !r.restante.length && !r.conferencia.length && !r.geradores.length) throw new Error('a regra não indica ninguém');
   // v2.6: quem alterna fica sempre em ordem alfabética (a ordem escrita na regra não importa)
   r.restante.sort(RC.alfa);
   r.ordemClaims.forEach(function (t) { if (r.claims[t].length > 1) r.claims[t].sort(RC.alfa); });
@@ -141,6 +154,13 @@ RC.grupoDaVez = function (regra) {
   return [];
 };
 RC.chaveGrupo = function (g) { return g.join('|'); };
+// v2.9.0: a pessoa está na alternância do dia para este tipo (divide o tipo com outras e não está ausente)?
+// Quem está fora dela não gera pendência quando recebe um vinculado sem ter o que devolver.
+RC.naAlternancia = function (regra, nome, tipo) {
+  var g = RC.grupoDoTipo(regra, tipo) || [];
+  return g.some(function (x) { return RC.norm(x) === RC.norm(nome); }) &&
+    !regra.ausentes.some(function (x) { return RC.norm(x) === RC.norm(nome); });
+};
 
 // ---------------------------------------------------------------- distribuição inicial
 // fila: [{id, num, tipo, especial}] na ordem da fila. equipeNomes: nomes da equipe (para "fora da distribuição").
@@ -360,6 +380,281 @@ RC.lerProximo = function (textos) {
   return p;
 };
 RC.textoPend = function (p) { var t = RC.infoTipo(p.tipo); return p.v + ' deve 1 ' + (t ? t.singular : p.tipo) + ' a ' + p.b; };
+
+// ---------------------------------------------------------------- v2.9.0: leitura do quadro para as ações avulsas
+// Usada por "Saneadores prontos" e "Reclassificar". Segue os mesmos critérios do ciclo completo.
+RC.lerQuadro = async function (cfg) {
+  var sim = cfg.distSimulacao !== false;
+  var board = RC.boardIdDe(cfg.trelloBoard);
+  if (!board) throw new Error('Informe o link do quadro do Trello nas opções.');
+  var b = await RC.trello('GET', '/boards/' + board, { fields: 'id,name' });
+  var listas = await RC.trello('GET', '/boards/' + b.id + '/lists', { filter: 'open', fields: 'name' });
+  var porNome = {}, nomeLista = {};
+  listas.forEach(function (l) { porNome[RC.norm(l.name)] = l; nomeLista[l.id] = l.name; });
+  var lResumo = porNome[RC.norm(RC.LISTA_RESUMO)];
+  if (!lResumo) throw new Error('Sem coluna "' + RC.LISTA_RESUMO + '".');
+  var resumos = (await RC.trello('GET', '/lists/' + lResumo.id + '/cards', { fields: 'name' })).map(function (c) {
+    var m = c.name.match(/RESUMO DO DIA\s*[–—-]\s*(\d{2}\/\d{2}\/\d{4})/i);
+    return m ? { id: c.id, name: c.name, data: m[1], ts: RC.parseDataBR(m[1]) } : null;
+  }).filter(Boolean).sort(function (x, y) { return y.ts - x.ts; });
+  if (!resumos.length) throw new Error('Nenhum cartão "RESUMO DO DIA" no Trello.');
+  var resumo = resumos.find(function (r) { return r.data === RC.hoje(); }) || resumos[0];
+  var q = { sim: sim, equipe: cfg.equipe, board: b, listas: listas, porNome: porNome, nomeLista: nomeLista, resumos: resumos, resumo: resumo,
+    ehHoje: resumo.data === RC.hoje(), regra: null, regraHoje: null, erroRegraHoje: null, textosPend: [], cache: {} };
+  q.nossos = function (a) { var t = a.data.text || ''; return sim ? t.indexOf(RC.SIM) === 0 : t.indexOf(RC.SIM) !== 0; };
+  q.comentarios = async function (id) {
+    if (!q.cache[id]) q.cache[id] = (await RC.trello('GET', '/cards/' + id + '/actions', { filter: 'commentCard', limit: 100 })).slice().reverse();
+    return q.cache[id];
+  };
+  q.textos = async function (id) { return (await q.comentarios(id)).filter(q.nossos).map(function (a) { return a.data.text; }); };
+  for (var r0 of resumos.slice(0, 6).reverse()) q.textosPend = q.textosPend.concat(await q.textos(r0.id));
+  // regra vigente: a do RESUMO atual; sem nenhuma nele, a mais recente de um RESUMO anterior
+  for (var r1 of [resumo].concat(resumos.filter(function (r) { return r.id !== resumo.id; }).slice(0, 5))) {
+    var acs = await q.comentarios(r1.id);
+    var rg = acs.slice().reverse().find(function (a) { return RC.RE_REGRA.test(a.data.text || ''); });
+    if (!rg) continue;
+    try { q.regra = RC.lerRegra(rg.data.text, cfg.equipe); if (r1.id === resumo.id && q.ehHoje) q.regraHoje = q.regra; }
+    catch (e) { if (r1.id === resumo.id) q.erroRegraHoje = e.message; }
+    break;
+  }
+  q.membros = await RC.trello('GET', '/boards/' + b.id + '/members', { fields: 'username,fullName' });
+  q.cards = await RC.trello('GET', '/boards/' + b.id + '/cards', { filter: 'open', fields: 'name,desc,labels,pos,idList,idMembers' });
+  return q;
+};
+RC.idMembroDe = function (q, nome) {
+  var p = q.equipe.find(function (e) { return e.nome === nome; });
+  var u = RC.norm((p && p.trello) || '').replace(/^@/, '');
+  var m = q.membros.find(function (x) { return (u && RC.norm(x.username) === u) || RC.norm(x.fullName).split(' ')[0] === RC.norm(nome); });
+  return m ? m.id : null;
+};
+// Membros do cartão depois de trocar o responsável: sai quem é da equipe, entra o novo (se houver).
+RC.membrosCom = function (q, card, nome) {
+  var daEquipe = q.equipe.map(function (e) { return RC.idMembroDe(q, e.nome); }).filter(Boolean);
+  var ids = (card.idMembers || []).filter(function (x) { return daEquipe.indexOf(x) < 0; });
+  var novo = nome && RC.idMembroDe(q, nome);
+  if (novo) ids.push(novo);
+  return ids;
+};
+RC.pintarCapa = async function (cardId, nome) {
+  var cor = nome ? RC.COR_CAPA[nome] : null;
+  if (nome && !cor) return;
+  try { await RC.trello('PUT', '/cards/' + cardId, { cover: cor ? { color: cor, size: 'normal' } : { color: null } }, true); }
+  catch (e) { /* capa é opcional */ }
+};
+
+// ---------------------------------------------------------------- v2.9.0: saneadores com minuta para conferência
+// Vez própria ("Próximo na conferência"), independente da alternância principal. Saneador nunca cai no "Restante".
+RC.MSG_SEM_CONFERENCIA = 'Ninguém marcado em conferência hoje';
+RC.RE_LOTE_CONFERENCIA = /^\s*(\[SIMULAÇÃO\]\s*)?Saneadores p\/ conferência:/;
+RC.grupoConferencia = function (regra) {
+  if (!regra) return [];
+  return regra.conferencia.filter(function (x) { return regra.ausentes.indexOf(x.pessoa) < 0; })
+    .sort(function (a, b) { return RC.alfa(a.pessoa, b.pessoa); });
+};
+RC.lerProximoConferencia = function (textos) {
+  var p = null;
+  textos.forEach(function (t) { var m = String(t).match(/Próximo na conferência:\s*([A-ZÀ-Úa-zà-ú]+)/i); if (m) p = m[1]; });
+  return p;
+};
+// Quantos saneadores cada pessoa já recebeu nos lotes destes comentários (a quantidade da regra é um limite por dia).
+RC.contarConferencia = function (textos) {
+  var c = {};
+  textos.filter(function (t) { return RC.RE_LOTE_CONFERENCIA.test(t); }).forEach(function (t) {
+    var re = /\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\s*→\s*([A-ZÀ-Úa-zà-ú]+)/g, m;
+    while ((m = re.exec(t))) c[m[1]] = (c[m[1]] || 0) + 1;
+  });
+  return c;
+};
+// itens: [{id, num}] na ordem da coluna. Quem tem quantidade recebe primeiro, até o limite do dia;
+// o resto alterna entre quem não tem quantidade. O que exceder fica sem dono.
+RC.calcularConferencia = function (itens, regra, vez, jaHoje) {
+  var g = RC.grupoConferencia(regra), dono = {}, semDono = [], usados = 0;
+  var cotas = g.filter(function (x) { return x.n != null; }).map(function (x) { return { pessoa: x.pessoa, saldo: Math.max(0, x.n - ((jaHoje || {})[x.pessoa] || 0)) }; });
+  var livres = g.filter(function (x) { return x.n == null; }).map(function (x) { return x.pessoa; });
+  var i = RC.inicioDaVez(livres, vez);
+  itens.forEach(function (c) {
+    var q = cotas.find(function (x) { return x.saldo > 0; });
+    if (q) { dono[c.id] = q.pessoa; q.saldo--; }
+    else if (livres.length) { dono[c.id] = livres[(i + usados) % livres.length]; usados++; }
+    else semDono.push(c);
+  });
+  return { dono: dono, semDono: semDono, proximo: livres.length ? livres[(i + usados) % livres.length] : (vez || null) };
+};
+RC.textoConferencia = function (pares, proximo) {
+  return 'Saneadores p/ conferência: ' + pares.map(function (x) { return x.num + ' → ' + x.nome; }).join(', ') + '. Próximo na conferência: ' + (proximo || '—');
+};
+// Situação para a tela e para a distribuição: cartões sem dono em "Decisão Saneadora", vez e quantidades de hoje.
+RC.prepararConferencia = async function (cfg) {
+  var q = await RC.lerQuadro(cfg);
+  var lista = q.porNome[RC.norm(RC.LISTA_SANEADORES)];
+  if (!lista) throw new Error('Sem coluna "' + RC.LISTA_SANEADORES + '".');
+  var hoje = q.ehHoje ? await q.textos(q.resumo.id) : [];
+  var simulados = {};     // em simulação os títulos não mudam: o que já saiu num lote é lido dos comentários
+  if (q.sim) hoje.filter(function (t) { return RC.RE_LOTE_CONFERENCIA.test(t); }).forEach(function (t) {
+    (t.match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { simulados[n] = 1; });
+  });
+  var cards = q.cards.filter(function (c) { return c.idList === lista.id && !RC.donoDoTitulo(c.name); })
+    .sort(function (x, y) { return x.pos - y.pos; })
+    .map(function (c) { return { id: c.id, num: (c.name.match(RC.NUM_RE) || [c.name])[0], card: c }; })
+    .filter(function (c) { return RC.NUM_RE.test(c.num) && !simulados[c.num]; });
+  var vez = null;
+  for (var r of q.resumos.filter(function (x) { return x.ts <= q.resumo.ts; }).slice(0, 30)) {
+    vez = RC.lerProximoConferencia(await q.textos(r.id));
+    if (vez) break;
+  }
+  var aviso = null;
+  if (q.erroRegraHoje && q.ehHoje) aviso = 'A regra de hoje não foi entendida: ' + q.erroRegraHoje;
+  else if (!RC.grupoConferencia(q.regraHoje).length) aviso = RC.MSG_SEM_CONFERENCIA;
+  return { q: q, cards: cards, vez: vez, jaHoje: RC.contarConferencia(hoje), regra: q.regraHoje, aviso: aviso };
+};
+// Distribui os cartões marcados (ids). Retorna {erro} ou {distribuidos: [{num, nome}], semDono: [num], proximo, texto}.
+RC.distribuirSaneadores = async function (cfg, ids, log) {
+  log = log || function () {};
+  var p = await RC.prepararConferencia(cfg), q = p.q;
+  if (p.aviso) return { erro: p.aviso };
+  var itens = p.cards.filter(function (c) { return ids.indexOf(c.id) >= 0; });
+  if (!itens.length) return { erro: 'Nenhum dos cartões marcados continua sem responsável em "' + RC.LISTA_SANEADORES + '".' };
+  var d = RC.calcularConferencia(itens, p.regra, p.vez, p.jaHoje);
+  var fora = d.semDono.map(function (c) { return c.num; });
+  var comDono = itens.filter(function (c) { return d.dono[c.id]; });
+  if (!comDono.length) return { erro: 'O limite de hoje de quem está em conferência já foi atingido. Nada distribuído.' };
+  var idEtq = null;
+  if (!q.sim) {
+    var etqs = await RC.trello('GET', '/boards/' + q.board.id + '/labels', { limit: 1000, fields: 'name,color' });
+    idEtq = await RC.garantirEtiqueta(q.board.id, etqs, RC.ETIQUETA_CONFERENCIA, RC.ETIQUETAS_TRELLO[RC.ETIQUETA_CONFERENCIA]);
+  }
+  var feitos = [], falha = null;
+  for (var c of comDono) {
+    var nome = d.dono[c.id];
+    try {
+      if (!q.sim) await RC.trello('PUT', '/cards/' + c.id, { name: c.num + ' · ' + nome, idMembers: RC.membrosCom(q, c.card, nome).join(',') });
+    } catch (e) { falha = c.num + ': ' + e.message; break; }
+    feitos.push({ id: c.id, num: c.num, nome: nome });
+    if (q.sim) continue;
+    if (!(c.card.labels || []).some(function (l) { return l.id === idEtq; })) {
+      try { await RC.trello('POST', '/cards/' + c.id + '/idLabels', { value: idEtq }); } catch (e) { log('⚠ etiqueta de ' + c.num + ': ' + e.message); }
+    }
+    await RC.pintarCapa(c.id, nome);
+    log(c.num + ' → ' + nome);
+  }
+  // se parou no meio, a vez registrada é a de quem receberia o primeiro cartão não gravado
+  var proximo = falha ? RC.calcularConferencia(itens.slice(0, itens.indexOf(comDono[feitos.length])), p.regra, p.vez, p.jaHoje).proximo : d.proximo;
+  var texto = null;
+  if (feitos.length) {
+    texto = (q.sim ? RC.SIM : '') + RC.textoConferencia(feitos, proximo);
+    await RC.trello('POST', '/cards/' + q.resumo.id + '/actions/comments', { text: texto });
+  }
+  if (falha) throw new Error('Parei em ' + falha + (feitos.length ? ' (' + feitos.length + ' já distribuído(s) e registrado(s) no RESUMO)' : ''));
+  return { distribuidos: feitos, semDono: fora, proximo: proximo, texto: texto };
+};
+
+// ---------------------------------------------------------------- v2.9.0: reclassificação (localizador errado)
+RC.DESTINOS_RECLASS = { saneador: 'Saneador', sentenca: 'Sentença de mérito', edsentenca: 'ED de sentença de mérito' };
+RC.ROTULO_TIPO = { inicial: 'Inicial', decisao: 'Decisão', cumprimento: 'Cumprimento', homologacao: 'Homologação', extincao: 'Extinção', ed: 'ED', urgente: 'Urgente' };
+RC.ETIQUETAS_DE_TIPO = ['Inicial', 'Inicial - Eproc', 'Decisão', 'Cumprimento', 'Homologação', 'Extinção', 'ED', 'Urgente', 'Saneadora', 'Sentença'];
+RC.SENTENCIANTE_FORA = 'fora';
+// Calcula o que vai acontecer, sem alterar nada. pedido: {cardId, destino, autor, distribuidor, sentenciante: nome|'fora'}.
+RC.planoReclassificacao = function (q, pedido) {
+  var card = q.cards.find(function (c) { return c.id === pedido.cardId; });
+  if (!card) return { erro: 'Não achei este cartão no quadro.' };
+  var num = (card.name.match(RC.NUM_RE) || [])[0];
+  if (!num) return { erro: 'O título do cartão não tem número de processo.' };
+  var col = q.nomeLista[card.idList] || '';
+  if (RC.COLS_DIST.map(RC.norm).indexOf(RC.norm(col)) < 0) return { erro: 'O cartão está na coluna "' + col + '". A reclassificação vale só para as colunas de tipo.' };
+  var titulo = RC.donoDoTitulo(card.name);
+  var B = RC.pessoaDaEquipe(titulo, q.equipe) || titulo, autor = pedido.autor;
+  if (!autor) return { erro: 'Não reconheci você na equipe.' };
+  if (!pedido.distribuidor && RC.norm(B) !== RC.norm(autor)) return { erro: 'Só quem está com o cartão ou quem distribui pode reclassificar. Este cartão está com ' + (B || 'ninguém') + '.' };
+  if (!RC.DESTINOS_RECLASS[pedido.destino]) return { erro: 'Escolha para o que reclassificar.' };
+  var tipo = RC.tipoDoCartao(col, card.labels);
+  var P = { num: num, card: card, autor: autor, anterior: B, destino: pedido.destino, dono: null, membro: null, lista: null,
+    adicionar: [], troca: null, pendencia: null, linhas: [], nota: '' };
+  P.cabecalho = 'Reclassificado: ' + num + ' – ' + RC.ROTULO_TIPO[tipo] + ' → ' + RC.DESTINOS_RECLASS[pedido.destino] + ' (por ' + autor + ')';
+  if (pedido.destino === 'saneador') {
+    P.lista = RC.LISTA_SANEADORES; P.adicionar = ['Saneadora'];
+  } else if (pedido.destino === 'sentenca') {
+    var vinc = (card.labels || []).some(function (l) { return RC.norm(l.name) === 'vinculado'; }) &&
+      RC.pessoaDaEquipe(((card.desc || '').match(/\*\*Vinculado a:\*\*\s*([^\s–(]+)/) || [])[1], q.equipe);
+    P.lista = vinc && vinc !== RC.ASSESSOR_SENTENCAS ? RC.LISTA_SENT_VINC : RC.LISTA_BANCO;
+    P.membro = vinc || null; P.adicionar = ['Sentença'];
+  } else {
+    var V = pedido.sentenciante;
+    if (!V) return { erro: 'Indique quem fez a sentença embargada.' };
+    P.lista = 'Embargos de Declaração'; P.dono = B || null; P.adicionar = ['ED'];
+    var ausente = q.regra && q.regra.ausentes.indexOf(V) >= 0;
+    if (V === RC.SENTENCIANTE_FORA) {
+      P.adicionar.push('Vinculado – fora da equipe');
+      P.nota = 'Vinculado – fora da equipe: ' + (B ? 'fica com ' + B : 'fica sem responsável') + '.';
+    } else {
+      P.adicionar.push('Vinculado');
+      if (ausente) P.nota = V + ' está em "Ausentes" na regra do dia – ' + (B ? 'fica com ' + B : 'fica sem responsável') + '.';
+      else {
+        P.dono = V;
+        if (!B) P.nota = 'ED vai para ' + V + ', que fez a sentença (o cartão estava sem responsável: sem compensação).';
+        else if (RC.norm(B) === RC.norm(V)) P.nota = 'ED continua com ' + V + ', que fez a sentença.';
+        else RC.compensarEdDeSentenca(q, P, V, B);
+      }
+    }
+    P.membro = P.dono;
+  }
+  if (!q.porNome[RC.norm(P.lista)]) return { erro: 'Sem coluna "' + P.lista + '" no quadro.' };
+  return P;
+};
+// Mesma lógica dos ED de decisão: um ED mais recente de V volta para B; sem ele, pendência só se V alterna ED hoje.
+RC.compensarEdDeSentenca = function (q, P, V, B) {
+  var ja = {};
+  q.textosPend.forEach(function (t) {
+    if (!/compensação feita/i.test(t)) return;
+    (String(t).match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { ja[n] = 1; });
+  });
+  var cands = [];
+  RC.COLS_DIST.forEach(function (col) {
+    var l = q.porNome[RC.norm(col)]; if (!l) return;
+    q.cards.filter(function (c) { return c.idList === l.id; }).forEach(function (c) {
+      var n = (c.name.match(RC.NUM_RE) || [c.name])[0], t = RC.donoDoTitulo(c.name);
+      var bloq = (c.labels || []).some(function (lb) { return /^(vinculado|pedido)/.test(RC.norm(lb.name || '')); }) || !!ja[n];
+      cands.push({ id: c.id, num: n, tipo: RC.tipoDoCartao(col, c.labels), dono: RC.pessoaDaEquipe(t, q.equipe) || t, pos: c.pos, card: c, bloqueado: bloq });
+    });
+  });
+  var esc = RC.escolherTroca(cands, 'ed', V, P.card.id);
+  P.linhas = ['Compensação feita – ' + P.num + ' (ED de sentença, reclassificado por ' + P.autor + '):', '- ' + P.num + ' → ' + V + ' (embargos)'];
+  if (esc) {
+    P.troca = esc.cand;
+    P.linhas.push('- em troca: ' + esc.cand.num + ' → ' + B + ' (embargos) – cartão mais recente de ' + V + ' do mesmo tipo');
+  } else if (!q.regra || RC.naAlternancia(q.regra, V, 'ed')) {
+    P.pendencia = { v: V, tipo: 'ed', b: B };
+    P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Pendência aberta: ' + RC.textoPend(P.pendencia) + '.');
+  } else P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Sem pendência: ' + V + ' está fora da alternância de embargos hoje.');
+};
+// Executa. Retorna {erro} ou {plano, texto}. Sem compensação para Saneador e Sentença: quem recebeu fica com um a menos.
+RC.reclassificar = async function (cfg, pedido, log) {
+  log = log || function () {};
+  var q = await RC.lerQuadro(cfg);
+  var P = RC.planoReclassificacao(q, pedido);
+  if (P.erro) return { erro: P.erro };
+  if (!q.sim) {
+    var etqs = await RC.trello('GET', '/boards/' + q.board.id + '/labels', { limit: 1000, fields: 'name,color' });
+    var tirar = RC.ETIQUETAS_DE_TIPO.concat(pedido.destino === 'edsentenca' ? ['Vinculado', 'Vinculado – fora da equipe'] : []).map(RC.norm);
+    var idLabels = (P.card.labels || []).filter(function (l) { return tirar.indexOf(RC.norm(l.name)) < 0; }).map(function (l) { return l.id; });
+    for (var nome of P.adicionar) idLabels.push(await RC.garantirEtiqueta(q.board.id, etqs, nome, RC.ETIQUETAS_TRELLO[nome]));
+    // título, coluna, etiquetas e membro numa só chamada: o ciclo automático nunca vê o cartão sem dono numa coluna de tipo
+    var params = { name: P.num + (P.dono ? ' · ' + P.dono : ''), idLabels: idLabels.join(','), idMembers: RC.membrosCom(q, P.card, P.membro).join(',') };
+    var idLista = q.porNome[RC.norm(P.lista)].id;
+    if (idLista !== P.card.idList) { params.idList = idLista; params.pos = 'bottom'; }
+    await RC.trello('PUT', '/cards/' + P.card.id, params);
+    await RC.pintarCapa(P.card.id, P.dono);
+    if (P.troca) {
+      await RC.trello('PUT', '/cards/' + P.troca.id, { name: P.troca.num + ' · ' + P.anterior, idMembers: RC.membrosCom(q, P.troca.card, P.anterior).join(',') });
+      await RC.pintarCapa(P.troca.id, P.anterior);
+      await RC.trello('POST', '/cards/' + P.card.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + P.troca.num + ' – motivo: ED de sentença\n(reclassificação por ' + P.autor + ': ' + P.num + ' → ' + P.dono + '; em troca ' + P.troca.num + ' → ' + P.anterior + ')' });
+      await RC.trello('POST', '/cards/' + P.troca.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + P.num + ' – motivo: ED de sentença\n(reclassificação: este cartão passou de ' + P.dono + ' para ' + P.anterior + ')' });
+    }
+  }
+  var texto = (q.sim ? RC.SIM : '') + [P.cabecalho].concat(P.nota ? [P.nota] : [], P.linhas).join('\n');
+  await RC.trello('POST', '/cards/' + q.resumo.id + '/actions/comments', { text: texto });
+  log(P.cabecalho);
+  return { plano: P, texto: texto };
+};
 
 // ---------------------------------------------------------------- ciclo completo
 RC.distribuirPelaRegra = async function (cfg, log, opts) {
@@ -741,6 +1036,12 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
         linhasC = ['Compensação feita – ' + numC + ' (' + cmd.motivo + ', pedida por ' + autorC + '):',
           '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
           '- em troca: ' + esc.cand.num + ' → ' + arroba(autorC) + ' (' + tipoT + ') – ' + (esc.via === 'mesmo tipo' ? 'cartão mais recente de ' + V + ' do mesmo tipo' : 'sem ' + info.singular + ' de ' + V + ' para trocar: decisão ↔ cumprimento')];
+      } else if (regra && !RC.naAlternancia(regra, V, tipoP)) {   // v2.9.0: fora da alternância → vai sem pendência
+        if (!sim) await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO pedida por ' + autorC + ' – motivo: ' + cmd.motivo + '. Cartão passou para ' + V + '. Sem cartão para trocar e sem pendência (' + V + ' está fora da alternância de ' + info.plural + ' hoje).' });
+        linhasC = ['Compensação feita – ' + numC + ' (' + cmd.motivo + ', pedida por ' + autorC + '):',
+          '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
+          '- ' + V + ' não tem ' + (tipoP === 'decisao' || tipoP === 'cumprimento' ? 'decisão nem cumprimento' : info.singular) + ' para trocar (fora das colunas de fase).',
+          'Sem pendência: ' + V + ' está fora da alternância de ' + info.plural + ' hoje.'];
       } else {
         var pnova = { v: V, tipo: tipoP, b: autorC };
         pend.push(pnova);
@@ -751,7 +1052,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
           'Pendência aberta: ' + RC.textoPend(pnova) + '.'];
       }
       await comentar(linhasC.join('\n'));
-      feito.push('compensação ' + numC + ' → ' + V + (esc ? ' ↔ ' + esc.cand.num + ' → ' + autorC : ' (pendência)'));
+      feito.push('compensação ' + numC + ' → ' + V + (esc ? ' ↔ ' + esc.cand.num + ' → ' + autorC : (linhasC.some(function (l) { return /^Pendência aberta/.test(l); }) ? ' (pendência)' : ' (sem troca)')));
     }
   }
 

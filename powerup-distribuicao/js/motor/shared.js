@@ -46,8 +46,11 @@ RC.ETIQUETAS_TRELLO = {
   'Cumprimento': 'orange', 'Homologação': 'purple', 'Extinção': 'black', 'Sentença': 'pink',
   'ED': 'yellow', 'Urgente': 'red', 'Vinculado': 'green_dark', 'Vinculado – fora da equipe': 'yellow_dark',
   'Pedido s/ decisão anterior': 'blue_dark',
-  'Devolvido pela Dra.': 'orange_dark'
+  'Devolvido pela Dra.': 'orange_dark',
+  'Com minuta do assistente para conferência': 'sky_dark'
 };
+// v2.9.0: etiqueta dos saneadores distribuídos para conferência.
+RC.ETIQUETA_CONFERENCIA = 'Com minuta do assistente para conferência';
 
 RC.EQUIPE_PADRAO = [
   { nome: 'Aline',   apelidos: ['aline'],          trello: '', login: '08782859973.asr' },
