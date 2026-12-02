@@ -1,11 +1,13 @@
 # Power-Up "Distribuição – 5ª Vara de Família"
 
-Dois botões dentro do Trello, sem nada para instalar no computador de ninguém:
+Quatro botões dentro do Trello, sem nada para instalar no computador de ninguém:
 
-- **Regra do dia** (topo do quadro, só para quem distribui): formulário com uma linha por pessoa, já preenchido com a última regra, prévia da distribuição e botão "Aplicar".
-- **Pedir compensação** (no cartão, nas colunas de tipo e em "Minutando"): motivo e assessor em listas, mostra qual cartão volta em troca e faz a compensação na hora.
+- **Regra do dia** (topo do quadro, só para quem distribui): formulário com uma linha por pessoa, já preenchido com a última regra, prévia da distribuição e botão "Aplicar". As colunas "Saneador (gera minutas)" e "Saneador (conferência)" marcam quem gera e quem confere; o número na conferência é o limite por dia.
+- **Saneadores prontos** (topo do quadro, para quem distribui e quem está marcado como quem gera): lista os cartões sem dono de "Decisão Saneadora" e distribui os marcados para conferência, com vez própria.
+- **Pedir compensação** (no cartão, nas colunas de tipo e em "Minutando"): motivo e assessor em listas, mostra qual cartão volta em troca e faz a compensação na hora. Sem cartão para trocar, só abre pendência se quem recebe alterna aquele tipo no dia.
+- **Reclassificar** (no cartão, nas colunas de tipo, para quem está com ele ou distribui): Saneador, Sentença de mérito ou ED de sentença de mérito.
 
-As regras são as mesmas da extensão: o Power-Up usa uma cópia do `distribuir.js` da extensão (v2.8.1). Ele escreve no RESUMO DO DIA os mesmos comentários de hoje (a regra, "Distribuição aplicada… Próximo na vez", "Compensação feita – …"), então a extensão continua sabendo quem está na vez e não repete nada. As duas podem funcionar juntas.
+As regras são as mesmas da extensão: o Power-Up usa uma cópia do `distribuir.js` da extensão (v2.9.0). Ele escreve no RESUMO DO DIA os mesmos comentários de hoje (a regra, "Distribuição aplicada… Próximo na vez", "Compensação feita – …"), então a extensão continua sabendo quem está na vez e não repete nada. As duas podem funcionar juntas.
 
 ## O que vai em cada arquivo
 
@@ -15,6 +17,8 @@ As regras são as mesmas da extensão: o Power-Up usa uma cópia do `distribuir.
 | `index.html`, `js/conector.js` | Dizem ao Trello quais botões mostrar |
 | `regra.html`, `js/regra.js` | Tela da regra do dia |
 | `compensacao.html`, `js/compensacao.js` | Tela da compensação |
+| `saneadores.html`, `js/saneadores.js` | Tela "Saneadores prontos" |
+| `reclassificar.html`, `js/reclassificar.js` | Tela "Reclassificar" |
 | `js/api.js`, `js/pagina.js` | Ligação com a API do Trello e autorização |
 | `js/motor/` | Cópia do motor da extensão (com ajustes mínimos, marcados com "Power-Up") |
 | `teste/teste.js` | Teste automático contra um quadro simulado (`node teste/teste.js`) |
