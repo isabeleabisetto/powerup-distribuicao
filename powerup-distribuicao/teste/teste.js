@@ -20,7 +20,7 @@ const membros = [
   ['gustavo', 'gustavow', 'Gustavo Reis'], ['auto', 'quintavaradefamilia', 'QUINTA VARA DE FAMILIA']
 ].map(([i, u, f]) => ({ id: 'm_' + i, username: u, fullName: f }));
 const M = u => membros.find(m => m.username === u || m.id === 'm_' + u);
-const nomesListas = ['Resumo do dia', 'Urgentes', 'Decisão Inicial', 'Homologação/Extinção', 'Decisão', 'Cumprimento de Sentença', 'Embargos de Declaração', 'Minutando', 'Minuta inserida'];
+const nomesListas = ['Resumo do dia', 'Urgentes', 'Decisão Inicial', 'Homologação/Extinção', 'Decisão', 'Cumprimento de Sentença', 'Decisão Saneadora', 'Embargos de Declaração', 'Sentença de Mérito', 'Sentenças Vinculadas', 'Minutando', 'Minuta inserida'];
 const listas = nomesListas.map(n => ({ id: id('l'), name: n }));
 const L = n => listas.find(l => l.name === n).id;
 const etq = { Homologação: { id: 'e1', name: 'Homologação' }, Extinção: { id: 'e2', name: 'Extinção' }, Decisão: { id: 'e3', name: 'Decisão' } };
@@ -30,8 +30,16 @@ const novoCard = (lista, name, labels = [], desc = '') => { const c = { id: id('
 const comentar = (cardId, text, quem) => { const m = quem || usuario; acoes.push({ id: id('a'), type: 'commentCard', date: new Date(relogio += 1000).toISOString(), data: { text, card: { id: cardId } }, idMemberCreator: m.id, memberCreator: { id: m.id, username: m.username, fullName: m.fullName } }); };
 const n = i => String(i).padStart(7, '0') + '-11.2025.8.16.0188';
 
+const rotulos = () => Object.values(etq);
 RC.trello = async function (method, p, params) {
   params = params || {}; let m;
+  if (method === 'GET' && /^\/boards\/[^/]+\/cards\/all$/.test(p)) return cards.map(c => JSON.parse(JSON.stringify(c)));
+  if (method === 'POST' && p === '/labels') { const l = { id: id('e'), name: params.name, color: params.color }; etq[params.name] = l; return l; }
+  if (method === 'POST' && (m = p.match(/^\/cards\/([^/]+)\/idLabels$/))) {
+    const c = cards.find(x => x.id === m[1]);
+    if (c.labels.some(l => l.id === params.value)) throw new Error('Trello 400: that label is already on the card');
+    c.labels.push(rotulos().find(l => l.id === params.value)); return [];
+  }
   if (method === 'GET' && (m = p.match(/^\/boards\/([^/]+)$/))) return B;
   if (method === 'GET' && /\/lists$/.test(p)) return listas;
   if (method === 'GET' && /\/members$/.test(p)) return membros;
@@ -48,6 +56,8 @@ RC.trello = async function (method, p, params) {
   if (method === 'PUT' && (m = p.match(/^\/cards\/([^/]+)$/))) {
     const c = cards.find(x => x.id === m[1]);
     if (params.name != null) c.name = params.name;
+    if (params.idList != null) c.idList = params.idList;
+    if (params.idLabels != null) c.labels = String(params.idLabels).split(',').filter(Boolean).map(i => rotulos().find(l => l.id === i));
     if (params.idMembers != null) c.idMembers = String(params.idMembers).split(',').filter(Boolean);
     if (params.cover) c.cover = params.cover;
     return c;
@@ -56,6 +66,212 @@ RC.trello = async function (method, p, params) {
   if (method === 'DELETE' && (m = p.match(/^\/cards\/([^/]+)\/idMembers\/(.+)$/))) { const c = cards.find(x => x.id === m[1]); c.idMembers = c.idMembers.filter(x => x !== m[2]); return []; }
   throw new Error('rota não simulada: ' + method + ' ' + p);
 };
+
+// ------------------------------------------------------------ v2.9.0
+const diaBR = delta => { const d = new Date(); d.setDate(d.getDate() + delta); return RC.dd(d.getDate()) + '/' + RC.dd(d.getMonth() + 1) + '/' + d.getFullYear(); };
+const rotulo = nome => etq[nome] || (etq[nome] = { id: id('e'), name: nome });
+const comentariosDe = c => acoes.filter(a => a.data.card.id === c.id).map(a => a.data.text);
+const ultimo = c => comentariosDe(c).pop() || '';
+const foto = () => JSON.stringify(cards.map(c => [c.name, c.idList, c.labels.map(l => l.name)]));
+const cfg = () => RC.PU.cfg(B.id);
+// quadro zerado: RESUMO de ontem (com a vez principal em Lilian) e, se informada, a regra de hoje
+function cenario(regra) {
+  cards.length = 0; acoes.length = 0;
+  const ontem = novoCard('Resumo do dia', 'RESUMO DO DIA – ' + diaBR(-1));
+  comentar(ontem.id, '@board Distribuição aplicada (automática, pela extensão)\n\nPróximo na vez (urgentes fora do horário): Lilian', M('quintavaradefamilia'));
+  const res = novoCard('Resumo do dia', 'RESUMO DO DIA – ' + diaBR(0));
+  if (regra) comentar(res.id, regra, M('lilian'));
+  return { ontem, res };
+}
+const saneadores = (q, base = 700) => Array.from({ length: q }, (_, i) => novoCard('Decisão Saneadora', n(base + i), [rotulo('Saneadora')]));
+const BASE = '@board REGRA\nAline: 3 decisões\nRestante: Jessica, Lilian\nMaicon: sentença';
+
+async function testesV290() {
+  usuario = M('isabele'); RC.ORIGEM = undefined;
+
+  console.log('\n8) Saneadores: regra e formulário');
+  const antiga = RC.lerRegra(BASE, RC.PU.equipe());
+  ok(!antiga.conferencia.length && !antiga.geradores.length, 'regra antiga continua válida, sem saneadores');
+  const rg = RC.lerRegra(BASE + '\nIsabele: saneador, conferência de saneadores\nJessica: 3 saneadores para conferência', RC.PU.equipe());
+  ok(rg.geradores.join() === 'Isabele' && rg.conferencia.map(x => x.pessoa + ':' + x.n).join() === 'Isabele:null,Jessica:3', 'lê quem gera e quem confere (com e sem quantidade)');
+  let erro = ''; try { RC.lerRegra('REGRA\nAline: 3 saneadores', RC.PU.equipe()); } catch (e) { erro = e.message; }
+  ok(/saneador não reconhecido/.test(erro), 'item ambíguo ("3 saneadores") é recusado com explicação');
+  const f = RC.PU.estadoVazio(); f.Isabele.gera = true; f.Isabele.conf.on = true; f.Lilian.conf = { on: true, n: 1 }; f.Jessica.restante = true;
+  const tf = RC.PU.textoDaRegra(f), volta = RC.PU.estadoDaRegra(tf);
+  ok(volta.Isabele.gera && volta.Isabele.conf.on && volta.Isabele.conf.n === '' && volta.Lilian.conf.n === 1, 'formulário ↔ texto: colunas de saneador');
+
+  console.log('\n9) Saneadores: ninguém em conferência');
+  let k = cenario(BASE + '\nIsabele: saneador');
+  let s = saneadores(2), antes = foto();
+  let r = await RC.distribuirSaneadores(cfg(), s.map(c => c.id));
+  ok(r.erro === 'Ninguém marcado em conferência hoje' && antes === foto() && comentariosDe(k.res).length === 1, 'avisa e não distribui nada');
+  k = cenario(null); s = saneadores(1);
+  ok((await RC.distribuirSaneadores(cfg(), [s[0].id])).erro === RC.MSG_SEM_CONFERENCIA, 'sem regra hoje: mesmo aviso');
+
+  console.log('\n10) Saneadores: hoje só a Isabele confere');
+  k = cenario(BASE + '\nIsabele: saneador, conferência de saneadores');
+  usuario = M('lilian'); await RC.distribuirPelaRegra(cfg(), () => {}); usuario = M('isabele');
+  s = saneadores(3); s[0].idMembers = ['m_aline'];
+  r = await RC.distribuirSaneadores(cfg(), [s[0].id, s[1].id]);
+  ok(s[0].name === n(700) + ' · Isabele' && s[1].name === n(701) + ' · Isabele' && s[2].name === n(702), 'só os marcados ganham "número · Nome"');
+  ok(s[0].idList === L('Decisão Saneadora') && s[0].labels.map(l => l.name).join() === 'Saneadora,Com minuta do assistente para conferência', 'continua na coluna, com a etiqueta nova (criada no quadro)');
+  ok(s[0].idMembers.join() === 'm_isabele' && s[0].cover.color === 'purple', 'membro e cor de quem confere');
+  ok(ultimo(k.res) === 'Saneadores p/ conferência: ' + n(700) + ' → Isabele, ' + n(701) + ' → Isabele. Próximo na conferência: Isabele', 'comentário no formato combinado');
+  const textos = comentariosDe(k.res);
+  ok(RC.lerProximo(textos) !== 'Isabele' && !/Próximo na vez/.test(ultimo(k.res)), 'a vez principal não é afetada pelo lote');
+  ok((await RC.distribuirSaneadores(cfg(), [s[0].id])).erro.indexOf('continua sem responsável') >= 0, 'cartão já distribuído não sai de novo');
+  antes = foto(); await RC.distribuirPelaRegra(cfg(), () => {});
+  ok(antes === foto() && s[2].name === n(702), 'ciclo da extensão não mexe em saneadores (nunca caem no Restante)');
+
+  console.log('\n11) Saneadores: equipe, vez própria entre lotes e entre dias');
+  const EQ = BASE + '\nIsabele: saneador\nAline e Jessica e Lilian: conferência de saneadores';
+  k = cenario(EQ); s = saneadores(6);
+  await RC.distribuirSaneadores(cfg(), [s[0].id, s[1].id]);
+  ok(/ · Aline$/.test(s[0].name) && / · Jessica$/.test(s[1].name), '1º lote: ordem alfabética');
+  await RC.distribuirSaneadores(cfg(), [s[2].id, s[3].id]);
+  ok(/ · Lilian$/.test(s[2].name) && / · Aline$/.test(s[3].name), '2º lote continua de onde parou');
+  k.res.name = 'RESUMO DO DIA – ' + diaBR(-1); k.ontem.name = 'RESUMO DO DIA – ' + diaBR(-2);
+  const novoDia = novoCard('Resumo do dia', 'RESUMO DO DIA – ' + diaBR(0)); comentar(novoDia.id, EQ, M('lilian'));
+  await RC.distribuirSaneadores(cfg(), [s[4].id]);
+  ok(/ · Jessica$/.test(s[4].name) && /Próximo na conferência: Lilian$/.test(ultimo(novoDia)), 'no dia seguinte segue a vez de ontem');
+  k = cenario(EQ + '\nAusentes: Aline'); s = saneadores(2);
+  await RC.distribuirSaneadores(cfg(), s.map(c => c.id));
+  ok(/ · Jessica$/.test(s[0].name) && / · Lilian$/.test(s[1].name), 'ausente não entra na conferência');
+
+  console.log('\n12) Saneadores: quantidade é limite por dia');
+  k = cenario(BASE + '\nAline: 2 saneadores para conferência\nJessica e Lilian: conferência de saneadores'); s = saneadores(5);
+  await RC.distribuirSaneadores(cfg(), [s[0].id]);
+  await RC.distribuirSaneadores(cfg(), s.slice(1).map(c => c.id));
+  ok(s.map(c => RC.donoDoTitulo(c.name)).join() === 'Aline,Aline,Jessica,Lilian,Jessica', 'quem tem número recebe primeiro, até o limite; o resto alterna');
+  k = cenario(BASE + '\nIsabele: 1 saneador para conferência'); s = saneadores(3);
+  r = await RC.distribuirSaneadores(cfg(), s.map(c => c.id));
+  ok(r.distribuidos.length === 1 && r.semDono.length === 2 && s[1].name === n(701), 'o que excede o limite fica sem dono');
+  ok(/limite de hoje/.test((await RC.distribuirSaneadores(cfg(), [s[1].id])).erro || ''), 'limite vale somando os lotes do dia');
+
+  console.log('\n13) Saneadores: simulação, regra sem fila e quem vê o botão');
+  k = cenario(EQ); s = saneadores(2); antes = foto();
+  const sim = Object.assign(cfg(), { distSimulacao: true });
+  comentar(k.res.id, EQ, M('lilian'));
+  r = await RC.distribuirSaneadores(sim, [s[0].id]);
+  ok(antes === foto() && r.texto.indexOf('[SIMULAÇÃO] Saneadores p/ conferência') === 0, 'simulação só comenta');
+  ok((await RC.prepararConferencia(sim)).cards.length === 1, 'simulação não repete o que já saiu num lote');
+  const regraSo = BASE + '\nIsabele: saneador, conferência de saneadores';
+  k = cenario(null);
+  const pv = RC.PU.previa(await RC.PU.contexto(B.id), regraSo);
+  ok(pv.vazio && pv.registravel, 'sem cartão na fila, a regra com saneador ainda pode ser registrada');
+  const rg2 = RC.lerRegra(regraSo, RC.PU.equipe());
+  ok(RC.PU.podeVerSaneadores('Aline', RC.lerRegra(BASE + '\nAline: saneador', RC.PU.equipe())) && !RC.PU.podeVerSaneadores('Aline', rg2) && RC.PU.podeVerSaneadores('Lilian', null), 'botão: distribuidores e quem gera');
+
+  console.log('\n14) Reclassificar: saneador');
+  const REG = BASE + '\nIsabele: saneador';
+  k = cenario(REG);
+  let c = novoCard('Decisão', n(801) + ' · Aline', [rotulo('Decisão'), rotulo('Vinculado')]); c.idMembers = ['m_aline'];
+  const deJessica = novoCard('Decisão', n(802) + ' · Jessica', [rotulo('Decisão')]);
+  usuario = M('alinex');
+  r = await RC.reclassificar(cfg(), { cardId: deJessica.id, destino: 'saneador', autor: 'Aline', distribuidor: false });
+  ok(/quem está com o cartão ou quem distribui/.test(r.erro || ''), 'não pode reclassificar cartão alheio sem ser distribuidor');
+  r = await RC.reclassificar(cfg(), { cardId: c.id, destino: 'saneador', autor: 'Aline', distribuidor: false });
+  ok(c.idList === L('Decisão Saneadora') && c.name === n(801) && !c.idMembers.length, 'vai para Decisão Saneadora, sem dono e sem membro');
+  ok(c.labels.map(l => l.name).sort().join() === 'Saneadora,Vinculado', 'troca a etiqueta de tipo e mantém as demais');
+  ok(ultimo(k.res) === 'Reclassificado: ' + n(801) + ' – Decisão → Saneador (por Aline)', 'comentário no formato combinado, sem compensação');
+  antes = foto(); await RC.distribuirPelaRegra(cfg(), () => {}, { somente: ['complementar', 'compensacao'] });
+  ok(antes === foto(), 'não é redistribuído nem compensado');
+  const min = novoCard('Minutando', n(803) + ' · Aline');
+  ok(/colunas de tipo/.test((await RC.reclassificar(cfg(), { cardId: min.id, destino: 'saneador', autor: 'Aline' })).erro || ''), 'fora das colunas de tipo: recusado');
+
+  console.log('\n15) Reclassificar: sentença de mérito');
+  usuario = M('lilian');
+  const s1 = novoCard('Cumprimento de Sentença', n(811) + ' · Jessica', [rotulo('Cumprimento')]);
+  const s2 = novoCard('Decisão', n(812) + ' · Jessica', [rotulo('Decisão'), rotulo('Vinculado')], '**Vinculado a:** Aline – lembrete');
+  const s3 = novoCard('Decisão', n(813) + ' · Jessica', [rotulo('Decisão'), rotulo('Vinculado')], '**Vinculado a:** Maicon – lembrete');
+  for (const x of [s1, s2, s3]) await RC.reclassificar(cfg(), { cardId: x.id, destino: 'sentenca', autor: 'Lilian', distribuidor: true });
+  ok(s1.idList === L('Sentença de Mérito') && s1.name === n(811) && s1.labels.map(l => l.name).join() === 'Sentença', 'sem vínculo: banco de Sentença de Mérito');
+  ok(s2.idList === L('Sentenças Vinculadas') && s2.idMembers.join() === 'm_aline', 'vinculada a outro assessor: Sentenças Vinculadas');
+  ok(s3.idList === L('Sentença de Mérito') && s3.idMembers.join() === 'm_maicon', 'vinculada ao Maicon: banco, com Maicon como membro');
+
+  console.log('\n16) Reclassificar: ED de sentença de mérito');
+  const ED = '@board REGRA\nAline: embargos\nGustavo: iniciais\nRestante: Jessica, Lilian\nMaicon: sentença';
+  const edDe = (num, dono) => novoCard('Decisão', n(num) + ' · ' + dono, [rotulo('Decisão')]);
+  const recl = (x, quem) => RC.reclassificar(cfg(), { cardId: x.id, destino: 'edsentenca', autor: 'Lilian', distribuidor: true, sentenciante: quem });
+  k = cenario(ED);
+  let alvo = edDe(821, 'Lilian'), troca = novoCard('Embargos de Declaração', n(822) + ' · Jessica', [rotulo('ED')]);
+  await recl(alvo, 'Jessica');
+  ok(alvo.idList === L('Embargos de Declaração') && alvo.name === n(821) + ' · Jessica' && alvo.labels.map(l => l.name).sort().join() === 'ED,Vinculado', 'volta para quem fez a sentença, em Embargos');
+  ok(troca.name === n(822) + ' · Lilian' && ultimo(k.res).indexOf('Reclassificado: ' + n(821) + ' – Decisão → ED de sentença de mérito (por Lilian)\nCompensação feita – ') === 0, 'com ED para devolver: troca registrada no RESUMO');
+  alvo = edDe(823, 'Lilian');
+  await recl(alvo, 'Jessica');
+  ok(!RC.lerPendencias(comentariosDe(k.res)).length && /Sem pendência/.test(ultimo(k.res)), 'ED é só da Aline: Jessica não alterna embargos → sem pendência');
+  k = cenario(BASE); alvo = edDe(824, 'Lilian');
+  await recl(alvo, 'Jessica');
+  ok(RC.lerPendencias(comentariosDe(k.res)).map(RC.textoPend).join() === 'Jessica deve 1 embargos a Lilian', 'quem alterna embargos e não tem para devolver: pendência');
+  k = cenario(BASE); alvo = edDe(825, 'Lilian');
+  await recl(alvo, 'Maicon');
+  ok(alvo.name === n(825) + ' · Maicon' && !RC.lerPendencias(comentariosDe(k.res)).length, 'Maicon (fora da alternância) recebe sem pendência');
+  alvo = edDe(826, 'Lilian'); troca = novoCard('Embargos de Declaração', n(827) + ' · Maicon', [rotulo('ED')]);
+  await recl(alvo, 'Maicon');
+  ok(troca.name === n(827) + ' · Lilian', 'fora da alternância mas com ED para devolver: troca');
+  alvo = edDe(828, 'Lilian');
+  await recl(alvo, RC.SENTENCIANTE_FORA);
+  ok(alvo.name === n(828) + ' · Lilian' && alvo.labels.some(l => l.name === 'Vinculado – fora da equipe'), 'saiu da equipe: "Vinculado – fora da equipe", fica com quem está');
+  k = cenario(BASE + '\nAusentes: Aline'); alvo = edDe(829, 'Lilian');
+  await recl(alvo, 'Aline');
+  ok(alvo.name === n(829) + ' · Lilian' && /Ausentes/.test(ultimo(k.res)), 'ausente: fica com quem está, com observação');
+  alvo = edDe(830, 'Lilian'); await recl(alvo, 'Lilian');
+  ok(alvo.name === n(830) + ' · Lilian' && !/Compensação/.test(ultimo(k.res)), 'já está com quem fez a sentença: só muda de coluna');
+  const velho = novoCard('Minuta inserida', n(831) + ' · Maicon', [rotulo('Sentença')]); velho.dateLastActivity = '2026-10-01';
+  alvo = edDe(831, 'Lilian');
+  const sug = await RC.PU.sugerirSentenciante(B.id, alvo);
+  ok(sug && sug.nome === 'Maicon', 'sugere quem fez a sentença pelo cartão anterior');
+
+  console.log('\n17) Compensação: na alternância sem o tipo continua gerando pendência');
+  k = cenario(BASE);
+  const u = novoCard('Urgentes', n(841) + ' · Lilian', [rotulo('Urgente')]);
+  comentar(k.res.id, RC.PU.comandoCompensacao(n(841), 'vinculado', 'Jessica'), M('lilian'));
+  await RC.distribuirPelaRegra(cfg(), () => {}, { somente: ['compensacao'], semCores: true });
+  ok(u.name === n(841) + ' · Jessica' && /Pendência aberta: Jessica deve 1 urgente a Lilian/.test(ultimo(k.res)), 'Jessica alterna urgentes: pendência como antes');
+}
+
+// A extensão (pasta vizinha) precisa ter o mesmo motor; só o cabeçalho "Cópia…" difere.
+function testesMotores() {
+  console.log('\n18) Extensão e Power-Up com o mesmo motor');
+  const ext = path.join(raiz, '..', 'rodada-conclusao');
+  if (!fs.existsSync(ext)) { console.log('  – pasta da extensão não encontrada; conferência pulada'); return; }
+  const ler = f => fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+  ok(ler(path.join(ext, 'distribuir.js')) === ler(path.join(raiz, 'js/motor/distribuir.js')).split('\n').slice(2).join('\n'), 'distribuir.js igual nas duas pastas');
+  ok(ler(path.join(ext, 'shared.js')) === ler(path.join(raiz, 'js/motor/shared.js')), 'shared.js igual nas duas pastas');
+  const v = vm.createContext({ console, setTimeout });
+  ['shared.js', 'trello.js', 'distribuir.js', 'saida.js'].forEach(f => vm.runInContext(ler(path.join(ext, f)), v, { filename: f }));
+  ok(/Reclassificar/.test(v.RC.textoProcedimentos()) && typeof v.RC.distribuirSaneadores === 'function', 'arquivos da extensão carregam');
+}
+
+// Abre cada tela nova ou alterada numa página mínima de mentira, para pegar erro de script.
+async function testesTelas() {
+  console.log('\n19) Telas');
+  const k = cenario(BASE + '\nIsabele: saneador, conferência de saneadores'); const s = saneadores(2);
+  const c = novoCard('Decisão', n(901) + ' · Isabele', [rotulo('Decisão')]);
+  async function abrir(script) {
+    const nos = {}, no = () => ({ innerHTML: '', textContent: '', value: '', querySelectorAll: () => [], querySelector: () => null, addEventListener() {} });
+    const el = no();
+    ctxVm.document = { getElementById: i => i === 'conteudo' ? el : (nos[i] || (nos[i] = no())) };
+    let fim;
+    RC.PU.t = { board: async () => ({ id: B.id }), card: async () => ({ id: c.id }), member: async () => M('isabele'), closeModal() {}, closePopup() {} };
+    RC.PU.ajustarAltura = () => {};
+    RC.PU.iniciarTela = (e, mostrar) => { fim = mostrar(); };
+    vm.runInContext(fs.readFileSync(path.join(raiz, script), 'utf8'), ctxVm, { filename: script });
+    await fim;
+    return { el, nos };
+  }
+  let t = await abrir('js/regra.js');
+  ok(/Saneador \(gera minutas\)/.test(t.el.innerHTML) && /Saneador \(conferência\)/.test(t.el.innerHTML), 'Regra do dia mostra as duas colunas');
+  t = await abrir('js/saneadores.js');
+  ok(t.el.innerHTML.indexOf(n(700)) >= 0 && /Em conferência hoje: <b>Isabele/.test(t.el.innerHTML), 'Saneadores prontos lista os cartões sem dono');
+  t = await abrir('js/reclassificar.js');
+  ok(/ED de sentença de mérito/.test(t.el.innerHTML), 'Reclassificar mostra as três opções');
+  t.nos.destino.value = 'saneador'; t.nos.destino.onchange();
+  ok(/Decisão Saneadora/.test(t.nos.previa.innerHTML) && t.nos.confirmar.disabled === false, 'prévia da reclassificação');
+  await t.nos.confirmar.onclick();
+  ok(/Reclassificado/.test(t.el.innerHTML) && c.idList === L('Decisão Saneadora'), 'confirmar reclassifica');
+}
 
 // ------------------------------------------------------------ quadro de partida
 const ontem = '01/12/2026', hoje = RC.hoje();
@@ -146,15 +362,20 @@ for (let i = 1; i <= 3; i++) novoCard('Urgentes', n(600 + i));
   await RC.distribuirPelaRegra(RC.PU.cfg(B.id), () => {}, { somente: ['compensacao'], semCores: true });
   ok(decLilian.name === pc.num + ' · Aline', 'cartão continua com a Aline');
 
-  console.log('\n7) Sem cartão para trocar: pendência');
+  console.log('\n7) Sem cartão para trocar, destinatário fora da alternância: sem pendência (v2.9.0)');
   ctx = await RC.PU.contexto(B.id);
   const urgLilian = cards.find(c => c.idList === L('Urgentes') && / · Lilian$/.test(c.name));
   const pu = RC.PU.previaCompensacao(ctx, urgLilian.id, 'Lilian', 'Maicon');
-  ok(pu.pronto && !pu.troca, 'Maicon não tem urgente: prévia avisa pendência');
+  ok(pu.pronto && !pu.troca && pu.semPendencia, 'Maicon (só sentença) não tem urgente: prévia avisa que vai sem pendência');
   comentar(resHoje.id, RC.PU.comandoCompensacao(pu.num, 'vinculado', 'Maicon'));
   await RC.distribuirPelaRegra(RC.PU.cfg(B.id), () => {}, { somente: ['compensacao'], semCores: true });
   const rp = await RC.PU.respostaCompensacao(resHoje.id, pu.num);
-  ok(/Pendência aberta: Maicon deve 1 urgente a Lilian/.test(rp || ''), 'pendência registrada');
+  ok(/^Compensação feita – /.test(rp || '') && /Sem pendência: Maicon está fora da alternância/.test(rp) && !/deve 1/.test(rp), 'resposta no RESUMO sem pendência');
+  ok(urgLilian.name === pu.num + ' · Maicon', 'o processo foi para o Maicon mesmo assim');
+
+  await testesV290();
+  testesMotores();
+  await testesTelas();
 
   console.log(falhas ? '\n' + falhas + ' FALHA(S)' : '\nTudo certo.');
   process.exit(falhas ? 1 : 0);
