@@ -47,6 +47,9 @@
         box.innerHTML = aviso('info', 'Este processo vai para <b>' + esc(V) + '</b>.<br>Em troca, você recebe o <span class="processo">' + esc(p.troca.cand.num) +
           '</span> (' + esc(tipoT) + (p.troca.via === 'mesmo tipo' ? ', o mais recente de ' + esc(V) + ' desse tipo' :', porque ' + esc(V) + ' não tem ' + esc(RC.infoTipo(p.tipo).singular) + ' para trocar') + ').');
         btn.disabled = !motivo;
+      } else if (p.semPendencia) {
+        box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, sem cartão em troca e <b>sem pendência</b>: ' + esc(V) + ' está fora da alternância de ' + esc(RC.infoTipo(p.tipo).plural) + ' hoje.');
+        btn.disabled = !motivo;
       } else {
         box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, mas ' + esc(V) + ' não tem cartão do mesmo tipo para trocar agora. Fica a pendência "' +
           esc(RC.textoPend({ v: V, tipo: p.tipo, b: eu })) + '", quitada na próxima alternância.');

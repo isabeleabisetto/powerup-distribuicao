@@ -37,7 +37,8 @@
     if (ctx.regraHojeTexto || ctx.regraAnteriorTexto) topo += '<p class="suave">Preenchido com a ' + (ctx.regraHojeTexto ? 'regra de hoje' : 'última regra usada') + '. Ajuste o que mudou.</p>';
 
     var cab = '<tr><th>Pessoa</th>' + RC.PU.TIPOS_FORM.map(function (tp) { return '<th>' + ROTULOS[tp] + '</th>'; }).join('') +
-      '<th class="sep">Sentença</th><th title="Alterna no que sobrar">Restante</th><th>Ausente</th></tr>';
+      '<th class="sep">Sentença</th><th title="Quem gera as minutas no assistente; não recebe nada por isso">Saneador (gera minutas)</th>' +
+      '<th title="Recebe os saneadores prontos para conferir">Saneador (conferência)</th><th class="sep" title="Alterna no que sobrar">Restante</th><th>Ausente</th></tr>';
     var linhas = RC.PU.nomes().map(function (n) {
       var s = estado[n];
       var tds = RC.PU.TIPOS_FORM.map(function (tp) {
@@ -47,13 +48,16 @@
       }).join('');
       return '<tr' + (s.ausente ? ' class="ausente"' : '') + '><td>' + esc(n) + '</td>' + tds +
         '<td class="sep"><input type="checkbox" data-p="' + esc(n) + '" data-x="sentenca"' + (s.sentenca ? ' checked' : '') + '></td>' +
-        '<td><input type="checkbox" data-p="' + esc(n) + '" data-x="restante"' + (s.restante ? ' checked' : '') + '></td>' +
+        '<td><input type="checkbox" data-p="' + esc(n) + '" data-x="gera"' + (s.gera ? ' checked' : '') + ' aria-label="' + esc(n + ' – Saneador (gera minutas)') + '"></td>' +
+        '<td><input type="checkbox" data-p="' + esc(n) + '" data-c="on"' + (s.conf.on ? ' checked' : '') + ' aria-label="' + esc(n + ' – Saneador (conferência)') + '">' +
+        (s.conf.on ? '<input type="number" min="1" placeholder="todos" title="Limite por dia (vazio = sem limite, alternando)" data-p="' + esc(n) + '" data-c="n" value="' + esc(s.conf.n) + '">' : '') + '</td>' +
+        '<td class="sep"><input type="checkbox" data-p="' + esc(n) + '" data-x="restante"' + (s.restante ? ' checked' : '') + '></td>' +
         '<td class="col-ausente"><input type="checkbox" data-p="' + esc(n) + '" data-x="ausente"' + (s.ausente ? ' checked' : '') + '></td></tr>';
     }).join('');
 
     el.innerHTML = topo +
       '<div class="rolagem"><table class="tabela-regra">' + cab + linhas + '</table></div>' +
-      '<p class="suave">Marque os tipos de cada pessoa. Número = os primeiros da fila; sem número = todos (ou alternando, se mais de uma pessoa marcar o mesmo tipo). "Restante" alterna no que sobrar, em ordem alfabética.</p>' +
+      '<p class="suave">Marque os tipos de cada pessoa. Número = os primeiros da fila; sem número = todos (ou alternando, se mais de uma pessoa marcar o mesmo tipo). "Restante" alterna no que sobrar, em ordem alfabética. Em "Saneador (conferência)", o número é o limite por dia; os saneadores são distribuídos depois, pelo botão "Saneadores prontos".</p>' +
       '<div id="previa"></div>' +
       '<div class="botoes"><button class="principal" id="aplicar" disabled>Aplicar distribuição</button><button id="fechar">Fechar</button></div>';
 
@@ -67,6 +71,8 @@
     var i = ev.target, n = i.getAttribute('data-p'), s = estado[n];
     if (i.hasAttribute('data-t')) { s.tipos[i.getAttribute('data-t')].on = i.checked; montar(); return; }
     if (i.hasAttribute('data-q')) { s.tipos[i.getAttribute('data-q')].n = i.value; previa(); return; }
+    if (i.getAttribute('data-c') === 'on') { s.conf.on = i.checked; montar(); return; }
+    if (i.getAttribute('data-c') === 'n') { s.conf.n = i.value; previa(); return; }
     s[i.getAttribute('data-x')] = i.checked;
     if (i.getAttribute('data-x') === 'ausente') montar(); else previa();
   }
@@ -78,7 +84,10 @@
     btn.disabled = true;
     var h = '<h2>Prévia</h2>';
     if (p.erro) h += aviso('erro', esc(p.erro));
-    else if (p.vazio) h += aviso('info', 'Não há processos sem responsável nas colunas de tipo. Nada a distribuir agora.');
+    else if (p.vazio && p.registravel) {
+      h += aviso('info', 'Não há processos sem responsável nas colunas de tipo. A regra será apenas registrada, para valer nos saneadores.') + '<pre>' + esc(texto) + '</pre>';
+      btn.disabled = false;
+    } else if (p.vazio) h += aviso('info', 'Não há processos sem responsável nas colunas de tipo. Nada a distribuir agora.');
     else {
       var tipos = RC.PU.TIPOS_FORM.filter(function (tp) { return Object.keys(p.totais).some(function (n) { return p.totais[n][tp]; }); });
       h += '<div class="lado"><div><table class="totais"><tr><th>Pessoa</th>' + tipos.map(function (tp) { return '<th>' + ROTULOS[tp] + '</th>'; }).join('') + '<th>Total</th></tr>' +
@@ -97,7 +106,7 @@
   }
 
   async function aplicar() {
-    if (!ultimaPrevia || ultimaPrevia.p.erro || ultimaPrevia.p.vazio) return;
+    if (!ultimaPrevia || ultimaPrevia.p.erro || (ultimaPrevia.p.vazio && !ultimaPrevia.p.registravel)) return;
     var texto = ultimaPrevia.texto, logs = [];
     el.innerHTML = '<h2>Aplicando a distribuição…</h2><p class="suave">Isso leva alguns segundos (títulos, cores e membros de cada cartão).</p><pre class="log" id="log"></pre>';
     var elLog = document.getElementById('log');
