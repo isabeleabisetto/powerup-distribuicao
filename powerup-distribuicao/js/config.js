@@ -7,7 +7,7 @@ var CONFIG = {
   appName: 'Distribuição 5ª Vara',
 
   // Chave da API do Power-Up (trello.com/power-ups/admin > seu Power-Up > Chave de API).
-  appKey: a3ce92fc46a0de0c85f5ef62c675d84a,
+  appKey: 'a3ce92fc46a0de0c85f5ef62c675d84a',
 
   // Quem vê o botão "Regra do dia" e pode aplicar a distribuição (nomes da equipe abaixo).
   // Lista vazia [] = todos da equipe.
