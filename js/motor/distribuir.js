@@ -959,10 +959,11 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
   // 1) distribuição inicial
   var jaRecusou = depoisDaRegra.some(function (a) { return nossos(a) && /regra não entendida/i.test(a.data.text || ''); });
   if (fazer('regra') && regra && !regraDeOutroDia && ehHoje && !jaDistribuiu && !jaRecusou) {
-    var fila = filaSemDono();
+    var fila = filaSemDono(), nadaNaFila = false;
     if (!fila.length) {
-      await comentar('Nada a distribuir: todos os cartões das colunas de tipo já têm responsável.');
-      feito.push('nada a distribuir');
+      // a resposta só é registrada depois dos saneadores: se a janela fechar no meio, a regra segue pendente
+      // e o ciclo automático da extensão termina o que faltou
+      nadaNaFila = true;
       jaDistribuiu = true;
     } else {
       var d = null;
@@ -1007,21 +1008,21 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       }
     }
     // v3.1.0: junto com a regra saem os saneadores com minuta pronta, entre quem está em conferência
-    // DIAGNÓSTICO TEMPORÁRIO (v3.1.4): registra no RESUMO o caminho da etapa dos saneadores
-    var diag = async function (m) { if (!opts.diagnostico) return; try { await comentar('Diagnóstico saneadores v3.1.4 – ' + m); } catch (e) { log('⚠ Diagnóstico: ' + e.message); } };
-    await diag('chegou à etapa. Distribuição atendida: ' + (jaDistribuiu ? 'sim' : 'não') + '; coluna encontrada: ' + (porNome[RC.norm(RC.LISTA_SANEADORES)] ? 'sim' : 'não') +
-      '; em conferência: ' + (RC.grupoConferencia(regra).map(function (x) { return x.pessoa; }).join(', ') || 'ninguém'));
     if (jaDistribuiu && porNome[RC.norm(RC.LISTA_SANEADORES)] && RC.grupoConferencia(regra).length) {
       try {
+        log('Distribuindo os saneadores para conferência… não feche esta janela.');
         var san = await RC.distribuirSaneadores(cfg, null, log);
-        await diag(san.erro ? 'não distribuiu: ' + san.erro : 'terminou: ' + san.distribuidos.length + ' atribuído(s).');
         if (san.erro) log('⚠ Saneadores: ' + san.erro);
         if (san.distribuidos) {
           acoes.push({ date: new Date().toISOString(), data: { text: san.texto } });
           san.distribuidos.forEach(function (x) { var cs = cardsTodos.find(function (c) { return c.id === x.id; }); if (cs && !sim) cs.name = x.num + ' · ' + x.nome; });
           feito.push('saneadores p/ conferência ' + san.distribuidos.length);
         }
-      } catch (e) { log('⚠ Saneadores: ' + e.message); await diag('falhou: ' + e.message); }
+      } catch (e) { log('⚠ Saneadores: ' + e.message); }
+    }
+    if (nadaNaFila) {
+      await comentar('Nada a distribuir: todos os cartões das colunas de tipo já têm responsável.');
+      feito.push('nada a distribuir');
     }
   }
 
