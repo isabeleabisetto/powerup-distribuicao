@@ -1007,16 +1007,21 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       }
     }
     // v3.1.0: junto com a regra saem os saneadores com minuta pronta, entre quem está em conferência
+    // DIAGNÓSTICO TEMPORÁRIO (v3.1.4): registra no RESUMO o caminho da etapa dos saneadores
+    var diag = async function (m) { if (!opts.diagnostico) return; try { await comentar('Diagnóstico saneadores v3.1.4 – ' + m); } catch (e) { log('⚠ Diagnóstico: ' + e.message); } };
+    await diag('chegou à etapa. Distribuição atendida: ' + (jaDistribuiu ? 'sim' : 'não') + '; coluna encontrada: ' + (porNome[RC.norm(RC.LISTA_SANEADORES)] ? 'sim' : 'não') +
+      '; em conferência: ' + (RC.grupoConferencia(regra).map(function (x) { return x.pessoa; }).join(', ') || 'ninguém'));
     if (jaDistribuiu && porNome[RC.norm(RC.LISTA_SANEADORES)] && RC.grupoConferencia(regra).length) {
       try {
         var san = await RC.distribuirSaneadores(cfg, null, log);
+        await diag(san.erro ? 'não distribuiu: ' + san.erro : 'terminou: ' + san.distribuidos.length + ' atribuído(s).');
         if (san.erro) log('⚠ Saneadores: ' + san.erro);
         if (san.distribuidos) {
           acoes.push({ date: new Date().toISOString(), data: { text: san.texto } });
           san.distribuidos.forEach(function (x) { var cs = cardsTodos.find(function (c) { return c.id === x.id; }); if (cs && !sim) cs.name = x.num + ' · ' + x.nome; });
           feito.push('saneadores p/ conferência ' + san.distribuidos.length);
         }
-      } catch (e) { log('⚠ Saneadores: ' + e.message); }
+      } catch (e) { log('⚠ Saneadores: ' + e.message); await diag('falhou: ' + e.message); }
     }
   }
 
