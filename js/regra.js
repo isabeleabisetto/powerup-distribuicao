@@ -136,7 +136,9 @@
       var a = await RC.trello('GET', '/cards/' + ctx.resumo.id + '/actions', { filter: 'commentCard', limit: 10 });
       var resp = a.find(function (x) { return /distribuição (aplicada|que seria aplicada)|regra não entendida|nada a distribuir/i.test(x.data.text || ''); });
       var ok = resp && /distribuição (aplicada|que seria aplicada)|nada a distribuir/i.test(resp.data.text);
+      var alertas = logs.filter(function (m) { return String(m).indexOf('⚠') === 0; });
       el.innerHTML = (ok ? aviso('ok', 'Distribuição aplicada.') : aviso('erro', 'A distribuição não foi aplicada' + (r ? ' (' + esc(r) + ')' : '') + '.')) +
+        (alertas.length ? aviso('erro', alertas.map(esc).join('<br>')) : '') +
         (resp ? '<pre>' + esc(resp.data.text) + '</pre>' : '') +
         a.filter(function (x) { return RC.RE_LOTE_CONFERENCIA.test(x.data.text || '') && x.data.text !== texto; }).slice(0, /saneadores p\/ conferência/.test(r || '') ? 1 : 0)
           .map(function (x) { return '<pre>' + esc(x.data.text) + '</pre>'; }).join('') +
