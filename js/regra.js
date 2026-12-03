@@ -61,8 +61,9 @@
     el.innerHTML = topo +
       '<div class="rolagem"><table class="tabela-regra">' + cab + linhas + '</table></div>' +
       '<p class="suave">Marque os tipos de cada pessoa. Número = os primeiros da fila; sem número = todos (ou alternando, se mais de uma pessoa marcar o mesmo tipo). "Restante" alterna no que sobrar, em ordem alfabética. Em "Saneador (conf.)", o número é o limite por dia; ao aplicar, saem os saneadores já marcados em "Saneadores rodados".</p>' +
-      '<div id="previa"></div>' +
-      '<div class="botoes"><button class="principal" id="aplicar" disabled>Aplicar distribuição</button><button id="fechar">Fechar</button></div>';
+      // botões antes da prévia: a lista de saneadores pode ser longa e não pode escondê-los
+      '<div class="botoes"><button class="principal" id="aplicar" disabled>Aplicar distribuição</button><button id="fechar">Fechar</button></div>' +
+      '<div id="previa"></div>';
 
     el.querySelectorAll('input').forEach(function (i) { i.addEventListener(i.type === 'number' ? 'input' : 'change', mudou); });
     document.getElementById('aplicar').onclick = aplicar;
@@ -145,5 +146,6 @@
     document.getElementById('fechar').onclick = function () { t.closeModal(); };
   }
 
+  RC.PU.ajustarAltura = function () {};     // tela cheia: redimensionar cortava o fim da página e tirava a rolagem
   RC.PU.iniciarTela(el, carregar);
 })();
