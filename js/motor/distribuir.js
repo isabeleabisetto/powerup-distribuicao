@@ -1010,6 +1010,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
     if (jaDistribuiu && porNome[RC.norm(RC.LISTA_SANEADORES)] && RC.grupoConferencia(regra).length) {
       try {
         var san = await RC.distribuirSaneadores(cfg, null, log);
+        if (san.erro) log('⚠ Saneadores: ' + san.erro);
         if (san.distribuidos) {
           acoes.push({ date: new Date().toISOString(), data: { text: san.texto } });
           san.distribuidos.forEach(function (x) { var cs = cardsTodos.find(function (c) { return c.id === x.id; }); if (cs && !sim) cs.name = x.num + ' · ' + x.nome; });
