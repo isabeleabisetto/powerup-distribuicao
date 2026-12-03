@@ -132,7 +132,7 @@
       RC.ORIGEM = 'pelo Power-Up, aplicada por ' + eu;
       await RC.trello('POST', '/cards/' + ctx.resumo.id + '/actions/comments', { text: texto });
       log('Regra registrada no RESUMO.');
-      var r = await RC.distribuirPelaRegra(RC.PU.cfg(boardId), log, { somente: ['regra'] });
+      var r = await RC.distribuirPelaRegra(RC.PU.cfg(boardId), log, { somente: ['regra'], diagnostico: true });
       var a = await RC.trello('GET', '/cards/' + ctx.resumo.id + '/actions', { filter: 'commentCard', limit: 10 });
       var resp = a.find(function (x) { return /distribuição (aplicada|que seria aplicada)|regra não entendida|nada a distribuir/i.test(x.data.text || ''); });
       var ok = resp && /distribuição (aplicada|que seria aplicada)|nada a distribuir/i.test(resp.data.text);
