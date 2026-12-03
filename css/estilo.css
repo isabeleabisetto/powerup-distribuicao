@@ -25,6 +25,12 @@ button:disabled { opacity: .45; cursor: default; }
 pre { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--fundo2); border-radius: 4px; padding: 8px 10px; margin: 6px 0; }
 .log { max-height: 160px; overflow: auto; }
 
+/* tela da regra: a página rola e os botões ficam sempre visíveis no rodapé */
+html:has(body.tela-regra) { height: 100%; overflow: hidden; }
+body.tela-regra { height: 100%; box-sizing: border-box; overflow-y: auto; padding-bottom: 0; }
+.tela-regra .botoes { position: sticky; bottom: 0; background: var(--fundo); border-top: 1px solid var(--borda); padding: 10px 0 12px; z-index: 2; }
+.lista-rolavel { max-height: 180px; overflow-y: auto; border: 1px solid var(--borda); border-radius: 4px; padding: 0 8px; }
+
 /* tabela da regra */
 .tabela-regra { border-collapse: collapse; width: 100%; font-size: 12px; }
 .tabela-regra th, .tabela-regra td { border-bottom: 1px solid var(--borda); padding: 5px 1px; text-align: center; vertical-align: middle; }
