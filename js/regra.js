@@ -87,9 +87,11 @@
   function saneadoresPrevia(san) {
     if (!san) return '';
     if (san.ninguem) return aviso('atencao', san.cards.length + ' saneador(es) pronto(s) para conferir, mas ninguém está marcado em "Saneador (conf.)": continuam sem responsável.');
-    return '<p class="suave">Saneadores prontos para conferir (' + san.cards.length + '):</p><div class="lista-rolavel"><table class="totais">' + san.cards.map(function (c) {
-      return '<tr><td class="processo">' + esc(c.num) + '</td><td>' + (san.d.dono[c.id] ? '→ ' + esc(san.d.dono[c.id]) : 'fica sem responsável (limite do dia)') + '</td></tr>';
-    }).join('') + '</table></div>';
+    var tot = {};
+    san.cards.forEach(function (c) { var p = san.d.dono[c.id]; if (p) tot[p] = (tot[p] || 0) + 1; });
+    var partes = RC.PU.nomes().filter(function (n) { return tot[n]; }).map(function (n) { return n + ' ' + tot[n]; });
+    if (san.d.semDono.length) partes.push('sem responsável (limite do dia) ' + san.d.semDono.length);
+    return '<p>Saneadores para conferir (' + san.cards.length + '): <b>' + esc(partes.join(' · ')) + '</b></p>';
   }
 
   function previa() {
