@@ -7,21 +7,8 @@
     try { return RC.PU.pessoaDoMembro(await t.member('id', 'fullName', 'username')); } catch (e) { return null; }
   }
 
-  // Para quem não distribui: é quem gera as minutas na regra de hoje? (guardado por 1 minuto)
-  var cacheGera = { t: 0, board: '', regra: null };
-  async function regraDeHoje(t) {
-    try {
-      var board = await t.board('id');
-      if (cacheGera.board === board.id && Date.now() - cacheGera.t < 60000) return cacheGera.regra;
-      if (!(await RC.PU.prepararApi(t))) return null;
-      var ctx = await RC.PU.contexto(board.id);
-      cacheGera = { t: Date.now(), board: board.id, regra: ctx.ehHoje ? ctx.regraHoje : null };
-      return cacheGera.regra;
-    } catch (e) { return null; }
-  }
-
   TrelloPowerUp.initialize({
-    // Botões no topo do quadro: "Regra do dia" para quem distribui; "Saneadores prontos" também para quem gera as minutas.
+    // Botões no topo do quadro: "Regra do dia" para quem distribui; "Saneadores rodados" também para quem roda os saneadores.
     'board-buttons': async function (t) {
       var nome = await pessoaAtual(t), botoes = [];
       if (!nome) return botoes;
@@ -30,14 +17,14 @@
         icon: icone('regra'),
         text: 'Regra do dia',
         callback: function (t2) {
-          return t2.modal({ title: 'Regra do dia', url: './regra.html', fullscreen: false, height: 680 });
+          return t2.modal({ title: 'Regra do dia', url: './regra.html', fullscreen: true });
         }
       });
-      if (distribui || RC.PU.podeVerSaneadores(nome, await regraDeHoje(t))) botoes.push({
+      if (RC.PU.podeMarcarMinuta(nome)) botoes.push({
         icon: icone('regra'),
-        text: 'Saneadores prontos',
+        text: 'Saneadores rodados',
         callback: function (t2) {
-          return t2.modal({ title: 'Saneadores prontos', url: './saneadores.html', fullscreen: false, height: 600 });
+          return t2.modal({ title: 'Saneadores rodados', url: './saneadores.html', fullscreen: false, height: 600 });
         }
       });
       return botoes;
@@ -47,15 +34,28 @@
     'card-buttons': async function (t) {
       var lista;
       try { lista = await t.list('name'); } catch (e) { return []; }
-      var ok = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO]).map(RC.norm);
+      var ok = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO, RC.LISTA_SANEADORES]).map(RC.norm);
       if (ok.indexOf(RC.norm(lista.name)) < 0) return [];
-      var botoes = [{
+      var compensar = {
         icon: icone('troca'),
         text: 'Pedir compensação',
         callback: function (t2) {
           return t2.popup({ title: 'Pedir compensação', url: './compensacao.html', height: 420 });
         }
-      }];
+      };
+      // Saneador: com dono (em conferência) pode compensar; sem dono e ainda não marcado, "Saneador rodado".
+      if (RC.norm(lista.name) === RC.norm(RC.LISTA_SANEADORES)) {
+        var cs = null;
+        try { cs = await t.card('name', 'labels'); } catch (e) { return []; }
+        if (RC.donoDoTitulo(cs.name)) return [compensar];
+        if (RC.temEtiqueta(cs, RC.nomesDaEtiqueta(RC.ETIQUETA_CONFERENCIA)) || !RC.PU.podeMarcarMinuta(await pessoaAtual(t))) return [];
+        return [{
+          icon: icone('regra'),
+          text: 'Saneador rodado',
+          callback: function (t2) { return t2.popup({ title: 'Saneador rodado', url: './minuta.html', height: 220 }); }
+        }];
+      }
+      var botoes = [compensar];
       if (RC.COLS_DIST.map(RC.norm).indexOf(RC.norm(lista.name)) >= 0) {
         var nome = await pessoaAtual(t), card = null;
         try { card = await t.card('name'); } catch (e) { /* sem o título, só quem distribui vê */ }

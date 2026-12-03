@@ -22,7 +22,7 @@ RC.TIPOS_DIST = [
   { tipo: 'urgente',     col: 'Urgentes',                plural: 'urgentes', singular: 'urgente',     re: /^urg/ }
 ];
 RC.COLS_DIST = ['Decisão Inicial', 'Decisão', 'Cumprimento de Sentença', 'Homologação/Extinção', 'Embargos de Declaração', 'Urgentes'];
-RC.MODELO_REGRA = '@board REGRA\nGustavo: iniciais\nAline: 8 decisões, homologações, extinções\nRestante: Jessica, Lilian\nMaicon: sentença\nAusentes:';
+RC.MODELO_REGRA = '@board REGRA\nGustavo: iniciais\nAline: 8 decisões, homologações, extinções\nRestante: Jessica, Lilian\nMaicon: sentença\nAusentes:\nAusente hoje:';
 RC.SIM = '[SIMULAÇÃO] ';
 RC.RE_REGRA = /^\s*(@board\s*)?regra\b(?!\s+n[ãa]o\s+entendida)/i;   // "Regra não entendida" é resposta, não regra
 RC.RE_RESPOSTA_URG = /^\s*(\[SIMULAÇÃO\]\s*)?urgente posterior\s+\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}\s*(→|:)/i;
@@ -65,14 +65,16 @@ RC.pessoaDaEquipe = function (s, equipe) {
 // Itens: "iniciais", "8 decisões", "1 inicial cada", "restante de decisões", "homologações", "extinções", "sentença" (ignorado).
 // Tipo sem número citado para UMA pessoa → todos daquele tipo vão para ela.
 // Tipo sem número citado para VÁRIAS pessoas → alternância entre elas, na ordem em que foram citadas, contínua entre os tipos.
-RC.lerRegra = function (texto, equipe) {
+// opts.outroDia: a regra é de um dia anterior; "Ausente hoje" não vale mais.
+RC.lerRegra = function (texto, equipe, opts) {
+  var antigoSaneador = false;
   function pessoa(nome) {
     var p = RC.pessoaDaEquipe(nome, equipe);
     if (!p) throw new Error('nome não reconhecido: "' + String(nome).trim() + '"');
     return p;
   }
   function nomes(s) { return String(s).split(/,|\s+e\s+|\//).map(function (x) { return x.trim(); }).filter(Boolean).map(pessoa); }
-  var r = { cotas: [], claims: {}, ordemClaims: [], restante: [], ausentes: [], citados: [], geradores: [], conferencia: [] };
+  var r = { cotas: [], claims: {}, ordemClaims: [], restante: [], ausentes: [], ausentesHoje: [], citados: [], conferencia: [] };
   function citar(p) { if (r.citados.indexOf(p) < 0) r.citados.push(p); }
   var linhas = String(texto).split(/\n| \| /).map(function (l) {
     return l.replace(/@board/ig, '').replace(/@\w+/g, '').replace(/\*/g, '').trim();
@@ -86,6 +88,7 @@ RC.lerRegra = function (texto, equipe) {
     var quem = RC.norm(m[1]).trim(), resto = m[2].trim();
     if (/^(restante|resto|demais)$/.test(quem)) { r.restante = nomes(resto); r.restante.forEach(citar); return; }
     if (/^(ausentes?|ferias|afastad[oa]s?)$/.test(quem)) { r.ausentes = resto ? nomes(resto) : []; return; }
+    if (/^ausentes? (hoje|\(?1 dia\)?)$/.test(quem)) { r.ausentesHoje = resto && !(opts && opts.outroDia) ? nomes(resto) : []; return; }
     var ps = nomes(m[1]);
     ps.forEach(citar);
     if (!resto) return;
@@ -102,11 +105,8 @@ RC.lerRegra = function (texto, equipe) {
         });
         return;
       }
-      if (/^saneador(\s*\(?\s*gera.*)?$/.test(it)) {                    // v2.9.0: quem gera as minutas (não recebe nada por isso)
-        ps.forEach(function (p) { if (r.geradores.indexOf(p) < 0) r.geradores.push(p); });
-        return;
-      }
-      if (/saneador/.test(it)) throw new Error('item de saneador não reconhecido para ' + ps.join(' e ') + ': "' + item + '" (use "saneador" para quem gera as minutas ou "conferência de saneadores" para quem confere)');
+      if (/^saneador(\s*\(?\s*gera.*)?$/.test(it)) { antigoSaneador = true; return; }   // regra antiga ("quem gera"): ignorado
+      if (/saneador/.test(it)) throw new Error('item de saneador não reconhecido para ' + ps.join(' e ') + ': "' + item + '" (use "conferência de saneadores" para quem confere)');
       if (/^(restante|resto|demais)$/.test(it)) { ps.forEach(function (p) { if (r.restante.indexOf(p) < 0) r.restante.push(p); }); return; }
       var mm = it.match(/^(\d+)?\s*([a-z ].*)$/);
       var tipo = mm && RC.tipoDaPalavra(mm[2]);
@@ -119,13 +119,29 @@ RC.lerRegra = function (texto, equipe) {
       }
     });
   });
-  if (!r.cotas.length && !r.ordemClaims.length && !r.restante.length && !r.conferencia.length && !r.geradores.length) throw new Error('a regra não indica ninguém');
+  if (!r.cotas.length && !r.ordemClaims.length && !r.restante.length && !r.conferencia.length && !antigoSaneador) throw new Error('a regra não indica ninguém');
+  // quem está de férias ou ausente hoje não recebe nada, mesmo que a regra digitada à mão ainda o cite nos tipos
+  function presente(p) { return !RC.estaAusente(r, p); }
+  r.cotas = r.cotas.filter(function (q) { return presente(q.pessoa); });
+  r.restante = r.restante.filter(presente);
+  r.conferencia = r.conferencia.filter(function (x) { return presente(x.pessoa); });
+  r.ordemClaims = r.ordemClaims.filter(function (t) {
+    r.claims[t] = r.claims[t].filter(presente);
+    if (!r.claims[t].length) delete r.claims[t];
+    return !!r.claims[t];
+  });
   // v2.6: quem alterna fica sempre em ordem alfabética (a ordem escrita na regra não importa)
   r.restante.sort(RC.alfa);
   r.ordemClaims.forEach(function (t) { if (r.claims[t].length > 1) r.claims[t].sort(RC.alfa); });
   return r;
 };
 RC.alfa = function (a, b) { return RC.norm(a).localeCompare(RC.norm(b)); };
+RC.estaNaLista = function (lista, nome) { return (lista || []).some(function (x) { return RC.norm(x) === RC.norm(nome); }); };
+RC.estaDeFerias = function (regra, nome) { return !!regra && RC.estaNaLista(regra.ausentes, nome); };
+RC.ausenteHoje = function (regra, nome) { return !!regra && !RC.estaDeFerias(regra, nome) && RC.estaNaLista(regra.ausentesHoje, nome); };
+RC.estaAusente = function (regra, nome) { return RC.estaDeFerias(regra, nome) || RC.ausenteHoje(regra, nome); };
+RC.avisoAusenteHoje = function (nome) { return nome + ' está ausente hoje; o processo fica com ' + nome + ' para quando voltar.'; };
+RC.msgFerias = function (nome) { return nome + ' está em "Ausentes" na regra do dia – combine à mão com quem distribui.'; };
 // Posição de início da alternância: quem estava na vez; se essa pessoa não está no grupo de hoje,
 // o próximo nome em ordem alfabética depois dela (se não houver, volta ao primeiro).
 RC.inicioDaVez = function (grupo, vez) {
@@ -158,8 +174,16 @@ RC.chaveGrupo = function (g) { return g.join('|'); };
 // Quem está fora dela não gera pendência quando recebe um vinculado sem ter o que devolver.
 RC.naAlternancia = function (regra, nome, tipo) {
   var g = RC.grupoDoTipo(regra, tipo) || [];
-  return g.some(function (x) { return RC.norm(x) === RC.norm(nome); }) &&
-    !regra.ausentes.some(function (x) { return RC.norm(x) === RC.norm(nome); });
+  return RC.estaNaLista(g, nome) && !RC.estaAusente(regra, nome);
+};
+// Saneador: basta estar marcado em conferência hoje (mesmo sozinho).
+RC.naConferencia = function (regra, nome) {
+  return RC.grupoConferencia(regra).some(function (x) { return RC.norm(x.pessoa) === RC.norm(nome); });
+};
+RC.nomeTipo = function (t, plural) {
+  if (t === 'saneador') return plural ? 'saneadores' : 'saneador';
+  var i = RC.infoTipo(t);
+  return i ? (plural ? i.plural : i.singular) : t;
 };
 
 // ---------------------------------------------------------------- distribuição inicial
@@ -171,10 +195,13 @@ RC.calcularDistribuicao = function (fila, regra, equipeNomes, vezAnterior, pende
   if (gvL.length) cont[gvK] = RC.inicioDaVez(gvL, vezAnterior);   // continua de onde parou no dia anterior
   // pendências: anula as de quem não alterna hoje naquele tipo; as demais são quitadas na alternância
   var pend = [], anuladas = [], quitadas = [];
+  var guardadas = [];        // de quem está ausente só hoje: continuam abertas
   (pendencias || []).forEach(function (p) {
+    if (p.tipo === 'saneador') return;      // quitadas só na distribuição dos saneadores
     var g = RC.grupoDoTipo(regra, p.tipo) || [];
-    var dentro = function (n) { return g.some(function (x) { return RC.norm(x) === RC.norm(n); }) && regra.ausentes.indexOf(n) < 0; };
-    if (dentro(p.v) && dentro(p.b)) pend.push({ v: g.find(function (x) { return RC.norm(x) === RC.norm(p.v); }), tipo: p.tipo, b: g.find(function (x) { return RC.norm(x) === RC.norm(p.b); }) });
+    var dentro = function (n) { return RC.estaNaLista(g, n) && !RC.estaAusente(regra, n); };
+    if (RC.ausenteHoje(regra, p.v) || RC.ausenteHoje(regra, p.b)) guardadas.push(p);
+    else if (dentro(p.v) && dentro(p.b)) pend.push({ v: g.find(function (x) { return RC.norm(x) === RC.norm(p.v); }), tipo: p.tipo, b: g.find(function (x) { return RC.norm(x) === RC.norm(p.b); }) });
     else anuladas.push(p);
   });
   // 1) cotas com número: os N primeiros do tipo
@@ -206,7 +233,7 @@ RC.calcularDistribuicao = function (fila, regra, equipeNomes, vezAnterior, pende
     fila.filter(function (c) { return c.especial && c.especial.tipo === tp; }).forEach(function (c) {
       var V = c.especial.alvo, B = dono[c.id], rot = tp === 'vinc' ? 'vinculado' : 'pedido/ED';
       if (!V) { notas.push(c.num + ': ' + (tp === 'vinc' ? 'vínculo' : 'autor anterior') + ' não identificado – ficou com ' + B); return; }
-      if (regra.ausentes.indexOf(V) >= 0) { notas.push(c.num + ': ' + V + ' ausente – ficou com ' + B); return; }
+      if (RC.estaAusente(regra, V)) { notas.push(c.num + ': ' + V + ' ausente – ficou com ' + B); return; }
       if (B === V) return;
       dono[c.id] = V;
       if (naRegra.indexOf(V) < 0) { notas.push(V + ' fora da distribuição: +1 em ' + RC.infoTipo(c.tipo).plural + ', sem compensação (' + c.num + ', ' + rot + ')'); return; }
@@ -225,7 +252,7 @@ RC.calcularDistribuicao = function (fila, regra, equipeNomes, vezAnterior, pende
   // próximo na vez = continuação da alternância do grupo da vez
   var gv = RC.grupoDaVez(regra), proximo = null;
   if (gv.length) proximo = gv[(cont[RC.chaveGrupo(gv)] || 0) % gv.length];
-  return { dono: dono, compens: compens, notas: notas, proximo: proximo, pendAbertas: pend, pendQuitadas: quitadas, pendAnuladas: anuladas };
+  return { dono: dono, compens: compens, notas: notas, proximo: proximo, pendAbertas: pend.concat(guardadas), pendQuitadas: quitadas, pendAnuladas: anuladas };
 };
 
 // ---------------------------------------------------------------- um cartão por vez (complementar / urgente posterior)
@@ -252,13 +279,13 @@ RC.atribuirUm = function (c, ctx) {
   }
   var B = fixo || grupo[iVez];
   var esp = c.especial || null, V = esp && esp.alvo;
-  var especialValido = esp && (esp.tipo === 'vinc' || esp.tipo === 'pedido') && V && regra.ausentes.indexOf(V) < 0;
+  var especialValido = esp && (esp.tipo === 'vinc' || esp.tipo === 'pedido') && V && !RC.estaAusente(regra, V);
   if (esp && esp.tipo === 'fora') out.nota = 'vinculado fora da equipe – segue a vez';
   else if (esp && (esp.tipo === 'vinc' || esp.tipo === 'pedido') && !V) out.nota = (esp.tipo === 'vinc' ? 'vínculo' : 'autor anterior') + ' não identificado – segue a vez';
-  else if (esp && V && regra.ausentes.indexOf(V) >= 0) out.nota = V + ' ausente – segue a vez';
+  else if (esp && V && RC.estaAusente(regra, V)) out.nota = V + ' ausente – segue a vez';
   if (!especialValido) {
     // comum: se quem está na vez deve 1 deste tipo a alguém, quita a pendência
-    var p = grupo ? ctx.pend.find(function (x) { return x.v === B && x.tipo === c.tipo; }) : null;
+    var p = grupo ? ctx.pend.find(function (x) { return x.v === B && x.tipo === c.tipo && !RC.estaAusente(regra, x.b); }) : null;
     if (p) {
       out.dono = p.b; out.quita = p; ctx.pend.splice(ctx.pend.indexOf(p), 1);
       out.nota = (out.nota ? out.nota + '; ' : '') + 'quita a pendência "' + RC.textoPend(p) + '"';
@@ -340,7 +367,9 @@ RC.lerComandoCompensacao = function (linha, equipe) {
 // Tipo do cartão do pedido: pela coluna, se estiver numa coluna de tipo; senão (ex.: "Minutando"), pela etiqueta.
 RC.tipoDoPedido = function (col, labels) {
   if (RC.COLS_DIST.map(RC.norm).indexOf(RC.norm(col)) >= 0) return RC.tipoDoCartao(col, labels);
+  if (RC.norm(col) === RC.norm(RC.LISTA_SANEADORES)) return 'saneador';
   var nomes = (labels || []).map(function (l) { return l.name || ''; });
+  if (nomes.some(function (n) { return RC.norm(n) === 'saneadora'; })) return 'saneador';
   if (nomes.some(function (n) { return /^urg/.test(RC.norm(n)); })) return 'urgente';
   for (var n of nomes) { var t = RC.tipoDaPalavra(n); if (t) return t; }
   return null;
@@ -357,6 +386,23 @@ RC.escolherTroca = function (candidatos, tipo, V, idPedido) {
   var alt = tipo === 'decisao' ? 'cumprimento' : tipo === 'cumprimento' ? 'decisao' : null;
   if (alt && (c = de(alt))) return { cand: c, via: 'decisão ↔ cumprimento' };
   return null;
+};
+
+// Cartões que podem ser dados em troca: colunas de tipo e saneadores em conferência (com dono).
+RC.candidatosTroca = function (porNome, cards, equipe, donoDe, jaCompensados) {
+  var cands = [];
+  RC.COLS_DIST.concat([RC.LISTA_SANEADORES]).forEach(function (col) {
+    var l = porNome[RC.norm(col)]; if (!l) return;
+    var saneador = col === RC.LISTA_SANEADORES;
+    cards.filter(function (c) { return c.idList === l.id; }).forEach(function (c) {
+      var num = (c.name.match(RC.NUM_RE) || [c.name])[0];
+      var bloq = (c.labels || []).some(function (lb) { return /^(vinculado|pedido)/.test(RC.norm(lb.name || '')); }) || !!jaCompensados[num] ||
+        (saneador && RC.temEtiqueta(c, RC.nomesDaEtiqueta(RC.ETIQUETA_RODAR)));
+      var d = donoDe(c);
+      cands.push({ id: c.id, num: num, tipo: saneador ? 'saneador' : RC.tipoDoCartao(col, c.labels), dono: RC.pessoaDaEquipe(d, equipe) || d, pos: c.pos, card: c, bloqueado: bloq });
+    });
+  });
+  return cands;
 };
 
 // ---------------------------------------------------------------- comentários: pendências e "próximo na vez"
@@ -380,6 +426,56 @@ RC.lerProximo = function (textos) {
   return p;
 };
 RC.textoPend = function (p) { var t = RC.infoTipo(p.tipo); return p.v + ' deve 1 ' + (t ? t.singular : p.tipo) + ' a ' + p.b; };
+
+// ---------------------------------------------------------------- v3.1.0: etiquetas dos saneadores e conta do sistema
+RC.chaveEtiqueta = function (s) { return RC.norm(s).replace(/[–—]/g, '-'); };
+RC.temEtiqueta = function (card, nomes) {
+  var k = nomes.map(RC.chaveEtiqueta);
+  return (card.labels || []).some(function (l) { return k.indexOf(RC.chaveEtiqueta(l.name || '')) >= 0; });
+};
+// Nome atual e nomes antigos de uma etiqueta do fluxo (em simulação as antigas não são renomeadas, mas valem igual).
+RC.nomesDaEtiqueta = function (nome) {
+  var m = RC.ETIQUETAS_ANTIGAS.find(function (x) { return x.novo === nome; });
+  return [nome].concat(m ? m.antigas : []);
+};
+RC.idContaSistema = function (membros, cfg) {
+  var u = RC.norm((cfg && cfg.contaAutomacao) || RC.CONTA_AUTOMACAO).replace(/^@/, '');
+  var m = membros.find(function (x) { return RC.norm(x.username) === u; });
+  return m ? m.id : null;
+};
+// Renomeia as etiquetas antigas (mantém cor e cartões). Se o nome novo já existe, passa os cartões para ele e apaga a antiga.
+// Pode rodar várias vezes. Falha não interrompe o resto: tenta de novo na próxima vez.
+RC.migrarEtiquetas = async function (idBoard, log) {
+  log = log || function () {};
+  try {
+    var etqs = await RC.trello('GET', '/boards/' + idBoard + '/labels', { limit: 1000, fields: 'name,color' });
+    for (var m of RC.ETIQUETAS_ANTIGAS) {
+      var acha = function (nome) { return etqs.filter(function (l) { return RC.chaveEtiqueta(l.name || '') === RC.chaveEtiqueta(nome); }); };
+      var alvo = acha(m.novo)[0] || null;
+      var velhas = [];
+      m.antigas.forEach(function (n) { velhas = velhas.concat(acha(n)); });
+      if (!velhas.length) continue;
+      if (!alvo) {
+        alvo = velhas.shift();
+        await RC.trello('PUT', '/labels/' + alvo.id, { name: m.novo });
+        log('Etiqueta "' + alvo.name + '" renomeada para "' + m.novo + '".');
+      }
+      if (!velhas.length) continue;
+      var cards = await RC.trello('GET', '/boards/' + idBoard + '/cards/all', { fields: 'name,labels' });
+      for (var v of velhas) {
+        for (var c of cards) {
+          var ids = (c.labels || []).map(function (l) { return l.id; });
+          if (ids.indexOf(v.id) >= 0 && ids.indexOf(alvo.id) < 0) {
+            await RC.trello('POST', '/cards/' + c.id + '/idLabels', { value: alvo.id });
+            c.labels.push({ id: alvo.id, name: m.novo });
+          }
+        }
+        await RC.trello('DELETE', '/labels/' + v.id);
+        log('Etiqueta "' + v.name + '" juntada em "' + m.novo + '".');
+      }
+    }
+  } catch (e) { log('⚠ Etiquetas dos saneadores: ' + e.message); }
+};
 
 // ---------------------------------------------------------------- v2.9.0: leitura do quadro para as ações avulsas
 // Usada por "Saneadores prontos" e "Reclassificar". Segue os mesmos critérios do ciclo completo.
@@ -413,7 +509,7 @@ RC.lerQuadro = async function (cfg) {
     var acs = await q.comentarios(r1.id);
     var rg = acs.slice().reverse().find(function (a) { return RC.RE_REGRA.test(a.data.text || ''); });
     if (!rg) continue;
-    try { q.regra = RC.lerRegra(rg.data.text, cfg.equipe); if (r1.id === resumo.id && q.ehHoje) q.regraHoje = q.regra; }
+    try { var deHoje = r1.id === resumo.id && q.ehHoje; q.regra = RC.lerRegra(rg.data.text, cfg.equipe, { outroDia: !deHoje }); if (deHoje) q.regraHoje = q.regra; }
     catch (e) { if (r1.id === resumo.id) q.erroRegraHoje = e.message; }
     break;
   }
@@ -448,7 +544,7 @@ RC.MSG_SEM_CONFERENCIA = 'Ninguém marcado em conferência hoje';
 RC.RE_LOTE_CONFERENCIA = /^\s*(\[SIMULAÇÃO\]\s*)?Saneadores p\/ conferência:/;
 RC.grupoConferencia = function (regra) {
   if (!regra) return [];
-  return regra.conferencia.filter(function (x) { return regra.ausentes.indexOf(x.pessoa) < 0; })
+  return regra.conferencia.filter(function (x) { return !RC.estaAusente(regra, x.pessoa); })
     .sort(function (a, b) { return RC.alfa(a.pessoa, b.pessoa); });
 };
 RC.lerProximoConferencia = function (textos) {
@@ -467,21 +563,28 @@ RC.contarConferencia = function (textos) {
 };
 // itens: [{id, num}] na ordem da coluna. Quem tem quantidade recebe primeiro, até o limite do dia;
 // o resto alterna entre quem não tem quantidade. O que exceder fica sem dono.
-RC.calcularConferencia = function (itens, regra, vez, jaHoje) {
-  var g = RC.grupoConferencia(regra), dono = {}, semDono = [], usados = 0;
+RC.calcularConferencia = function (itens, regra, vez, jaHoje, pendencias) {
+  var g = RC.grupoConferencia(regra), dono = {}, semDono = [], usados = 0, quitadas = [];
+  var pend = (pendencias || []).filter(function (p) { return p.tipo === 'saneador'; });
   var cotas = g.filter(function (x) { return x.n != null; }).map(function (x) { return { pessoa: x.pessoa, saldo: Math.max(0, x.n - ((jaHoje || {})[x.pessoa] || 0)) }; });
   var livres = g.filter(function (x) { return x.n == null; }).map(function (x) { return x.pessoa; });
   var i = RC.inicioDaVez(livres, vez);
   itens.forEach(function (c) {
     var q = cotas.find(function (x) { return x.saldo > 0; });
-    if (q) { dono[c.id] = q.pessoa; q.saldo--; }
-    else if (livres.length) { dono[c.id] = livres[(i + usados) % livres.length]; usados++; }
-    else semDono.push(c);
+    var quem = null;
+    if (q) { quem = q.pessoa; q.saldo--; }
+    else if (livres.length) { quem = livres[(i + usados) % livres.length]; usados++; }
+    if (!quem) { semDono.push(c); return; }
+    // pendência de saneador: só é quitada com os dois em conferência hoje; senão continua aberta
+    var pq = pend.find(function (p) { return RC.norm(p.v) === RC.norm(quem) && RC.naConferencia(regra, p.b); });
+    if (pq) { quem = pq.b; pend.splice(pend.indexOf(pq), 1); quitadas.push({ id: c.id, p: pq }); }
+    dono[c.id] = quem;
   });
-  return { dono: dono, semDono: semDono, proximo: livres.length ? livres[(i + usados) % livres.length] : (vez || null) };
+  return { dono: dono, semDono: semDono, quitadas: quitadas, proximo: livres.length ? livres[(i + usados) % livres.length] : (vez || null) };
 };
-RC.textoConferencia = function (pares, proximo) {
-  return 'Saneadores p/ conferência: ' + pares.map(function (x) { return x.num + ' → ' + x.nome; }).join(', ') + '. Próximo na conferência: ' + (proximo || '—');
+RC.textoConferencia = function (pares, proximo, quitadas) {
+  return ['Saneadores p/ conferência: ' + pares.map(function (x) { return x.num + ' → ' + x.nome; }).join(', ') + '. Próximo na conferência: ' + (proximo || '—')]
+    .concat((quitadas || []).map(function (p) { return 'Pendência quitada: ' + RC.textoPend(p) + '.'; })).join('\n');
 };
 // Situação para a tela e para a distribuição: cartões sem dono em "Decisão Saneadora", vez e quantidades de hoje.
 RC.prepararConferencia = async function (cfg) {
@@ -493,55 +596,106 @@ RC.prepararConferencia = async function (cfg) {
   if (q.sim) hoje.filter(function (t) { return RC.RE_LOTE_CONFERENCIA.test(t); }).forEach(function (t) {
     (t.match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { simulados[n] = 1; });
   });
-  var cards = q.cards.filter(function (c) { return c.idList === lista.id && !RC.donoDoTitulo(c.name); })
-    .sort(function (x, y) { return x.pos - y.pos; })
-    .map(function (c) { return { id: c.id, num: (c.name.match(RC.NUM_RE) || [c.name])[0], card: c }; })
-    .filter(function (c) { return RC.NUM_RE.test(c.num) && !simulados[c.num]; });
-  var vez = null;
+  // só entram os que já têm a minuta do assistente marcada como pronta
+  var cards = RC.saneadoresSemDono(q, lista).filter(function (c) {
+    return RC.temEtiqueta(c.card, RC.nomesDaEtiqueta(RC.ETIQUETA_CONFERENCIA)) && !simulados[c.num];
+  });
+  var vez = null, textos = [];
   for (var r of q.resumos.filter(function (x) { return x.ts <= q.resumo.ts; }).slice(0, 30)) {
-    vez = RC.lerProximoConferencia(await q.textos(r.id));
-    if (vez) break;
+    var t = await q.textos(r.id);
+    textos = t.concat(textos);                    // ordem cronológica
+    if (!vez) vez = RC.lerProximoConferencia(t);
   }
+  var pend = RC.lerPendencias(textos).filter(function (p) { return p.tipo === 'saneador'; });
   var aviso = null;
   if (q.erroRegraHoje && q.ehHoje) aviso = 'A regra de hoje não foi entendida: ' + q.erroRegraHoje;
   else if (!RC.grupoConferencia(q.regraHoje).length) aviso = RC.MSG_SEM_CONFERENCIA;
-  return { q: q, cards: cards, vez: vez, jaHoje: RC.contarConferencia(hoje), regra: q.regraHoje, aviso: aviso };
+  return { q: q, cards: cards, vez: vez, jaHoje: RC.contarConferencia(hoje), pend: pend, regra: q.regraHoje, aviso: aviso };
 };
-// Distribui os cartões marcados (ids). Retorna {erro} ou {distribuidos: [{num, nome}], semDono: [num], proximo, texto}.
-RC.distribuirSaneadores = async function (cfg, ids, log) {
+// Cartões de "Decisão Saneadora" sem responsável, na ordem da coluna.
+RC.saneadoresSemDono = function (q, lista) {
+  return q.cards.filter(function (c) { return c.idList === lista.id && !RC.donoDoTitulo(c.name); })
+    .sort(function (x, y) { return x.pos - y.pos; })
+    .map(function (c) { return { id: c.id, num: (c.name.match(RC.NUM_RE) || [c.name])[0], card: c }; })
+    .filter(function (c) { return RC.NUM_RE.test(c.num); });
+};
+// v3.1.0: "Saneadores rodados". aguardando = com "Ag. rodar no assistente"; marcaveis = ainda sem a etiqueta de conferir.
+RC.prepararMinutas = async function (cfg) {
+  var q = await RC.lerQuadro(cfg);
+  var lista = q.porNome[RC.norm(RC.LISTA_SANEADORES)];
+  if (!lista) throw new Error('Sem coluna "' + RC.LISTA_SANEADORES + '".');
+  var marcaveis = RC.saneadoresSemDono(q, lista).filter(function (c) { return !RC.temEtiqueta(c.card, RC.nomesDaEtiqueta(RC.ETIQUETA_CONFERENCIA)); });
+  return { q: q, marcaveis: marcaveis, aguardando: marcaveis.filter(function (c) { return RC.temEtiqueta(c.card, RC.nomesDaEtiqueta(RC.ETIQUETA_RODAR)); }) };
+};
+// Troca a etiqueta, tira a conta do sistema e avisa no RESUMO. Não distribui.
+RC.marcarMinutaPronta = async function (cfg, ids, quem, log) {
   log = log || function () {};
-  var p = await RC.prepararConferencia(cfg), q = p.q;
-  if (p.aviso) return { erro: p.aviso };
-  var itens = p.cards.filter(function (c) { return ids.indexOf(c.id) >= 0; });
-  if (!itens.length) return { erro: 'Nenhum dos cartões marcados continua sem responsável em "' + RC.LISTA_SANEADORES + '".' };
-  var d = RC.calcularConferencia(itens, p.regra, p.vez, p.jaHoje);
-  var fora = d.semDono.map(function (c) { return c.num; });
-  var comDono = itens.filter(function (c) { return d.dono[c.id]; });
-  if (!comDono.length) return { erro: 'O limite de hoje de quem está em conferência já foi atingido. Nada distribuído.' };
+  var q = await RC.lerQuadro(cfg);
+  if (!q.sim) { await RC.migrarEtiquetas(q.board.id, log); q = await RC.lerQuadro(cfg); }
+  var p = await RC.prepararMinutas(cfg);
+  var itens = p.marcaveis.filter(function (c) { return ids.indexOf(c.id) >= 0; });
+  if (!itens.length) return { erro: 'Nenhum dos cartões marcados continua aguardando a minuta em "' + RC.LISTA_SANEADORES + '".' };
   var idEtq = null;
   if (!q.sim) {
     var etqs = await RC.trello('GET', '/boards/' + q.board.id + '/labels', { limit: 1000, fields: 'name,color' });
     idEtq = await RC.garantirEtiqueta(q.board.id, etqs, RC.ETIQUETA_CONFERENCIA, RC.ETIQUETAS_TRELLO[RC.ETIQUETA_CONFERENCIA]);
   }
+  var sistema = RC.idContaSistema(q.membros, cfg), rodar = RC.nomesDaEtiqueta(RC.ETIQUETA_RODAR).map(RC.chaveEtiqueta);
+  var feitos = [], falha = null;
+  for (var c of itens) {
+    try {
+      if (!q.sim) {
+        var labels = (c.card.labels || []).filter(function (l) { return rodar.indexOf(RC.chaveEtiqueta(l.name || '')) < 0; }).map(function (l) { return l.id; });
+        if (labels.indexOf(idEtq) < 0) labels.push(idEtq);
+        await RC.trello('PUT', '/cards/' + c.id, { idLabels: labels.join(','), idMembers: (c.card.idMembers || []).filter(function (x) { return x !== sistema; }).join(',') });
+      }
+    } catch (e) { falha = c.num + ': ' + e.message; break; }
+    feitos.push(c.num);
+    log(c.num + ' pronto para conferir');
+  }
+  var texto = null;
+  if (feitos.length) {
+    var fora = [quem, cfg.responsavelSaneadores || RC.RESPONSAVEL_SANEADORES].map(RC.norm);
+    var mencoes = (cfg.distribuidores || []).filter(function (n) { return fora.indexOf(RC.norm(n)) < 0; }).map(function (n) {
+      var e = q.equipe.find(function (x) { return RC.norm(x.nome) === RC.norm(n); });
+      return e && e.trello ? '@' + e.trello.replace(/^@/, '') : null;
+    }).filter(Boolean);
+    texto = (q.sim ? RC.SIM : (mencoes.length ? mencoes.join(' ') + ' ' : '')) +
+      'Saneadores com minuta do assistente prontos para conferir: ' + feitos.join(', ') + ' (por ' + quem + ')';
+    await RC.trello('POST', '/cards/' + q.resumo.id + '/actions/comments', { text: texto });
+  }
+  if (falha) throw new Error('Parei em ' + falha + (feitos.length ? ' (' + feitos.length + ' já marcado(s) e registrado(s) no RESUMO)' : ''));
+  return { marcados: feitos, texto: texto };
+};
+// Distribui os saneadores prontos (ids; sem ids = todos). Retorna {erro} ou {distribuidos: [{num, nome}], semDono: [num], proximo, texto}.
+RC.distribuirSaneadores = async function (cfg, ids, log) {
+  log = log || function () {};
+  var p = await RC.prepararConferencia(cfg), q = p.q;
+  if (p.aviso) return { erro: p.aviso };
+  var itens = p.cards.filter(function (c) { return !ids || ids.indexOf(c.id) >= 0; });
+  if (!itens.length) return { erro: 'Nenhum saneador pronto e sem responsável em "' + RC.LISTA_SANEADORES + '".' };
+  var d = RC.calcularConferencia(itens, p.regra, p.vez, p.jaHoje, p.pend);
+  var fora = d.semDono.map(function (c) { return c.num; });
+  var comDono = itens.filter(function (c) { return d.dono[c.id]; });
+  if (!comDono.length) return { erro: 'O limite de hoje de quem está em conferência já foi atingido. Nada distribuído.' };
+  var sistema = RC.idContaSistema(q.membros, cfg);
   var feitos = [], falha = null;
   for (var c of comDono) {
     var nome = d.dono[c.id];
     try {
-      if (!q.sim) await RC.trello('PUT', '/cards/' + c.id, { name: c.num + ' · ' + nome, idMembers: RC.membrosCom(q, c.card, nome).join(',') });
+      if (!q.sim) await RC.trello('PUT', '/cards/' + c.id, { name: c.num + ' · ' + nome, idMembers: RC.membrosCom(q, c.card, nome).filter(function (x) { return x !== sistema; }).join(',') });
     } catch (e) { falha = c.num + ': ' + e.message; break; }
     feitos.push({ id: c.id, num: c.num, nome: nome });
     if (q.sim) continue;
-    if (!(c.card.labels || []).some(function (l) { return l.id === idEtq; })) {
-      try { await RC.trello('POST', '/cards/' + c.id + '/idLabels', { value: idEtq }); } catch (e) { log('⚠ etiqueta de ' + c.num + ': ' + e.message); }
-    }
     await RC.pintarCapa(c.id, nome);
     log(c.num + ' → ' + nome);
   }
   // se parou no meio, a vez registrada é a de quem receberia o primeiro cartão não gravado
-  var proximo = falha ? RC.calcularConferencia(itens.slice(0, itens.indexOf(comDono[feitos.length])), p.regra, p.vez, p.jaHoje).proximo : d.proximo;
+  var proximo = falha ? RC.calcularConferencia(itens.slice(0, itens.indexOf(comDono[feitos.length])), p.regra, p.vez, p.jaHoje, p.pend).proximo : d.proximo;
   var texto = null;
   if (feitos.length) {
-    texto = (q.sim ? RC.SIM : '') + RC.textoConferencia(feitos, proximo);
+    var quitadas = d.quitadas.filter(function (x) { return feitos.some(function (f) { return f.id === x.id; }); }).map(function (x) { return x.p; });
+    texto = (q.sim ? RC.SIM : '') + RC.textoConferencia(feitos, proximo, quitadas);
     await RC.trello('POST', '/cards/' + q.resumo.id + '/actions/comments', { text: texto });
   }
   if (falha) throw new Error('Parei em ' + falha + (feitos.length ? ' (' + feitos.length + ' já distribuído(s) e registrado(s) no RESUMO)' : ''));
@@ -551,7 +705,8 @@ RC.distribuirSaneadores = async function (cfg, ids, log) {
 // ---------------------------------------------------------------- v2.9.0: reclassificação (localizador errado)
 RC.DESTINOS_RECLASS = { saneador: 'Saneador', sentenca: 'Sentença de mérito', edsentenca: 'ED de sentença de mérito' };
 RC.ROTULO_TIPO = { inicial: 'Inicial', decisao: 'Decisão', cumprimento: 'Cumprimento', homologacao: 'Homologação', extincao: 'Extinção', ed: 'ED', urgente: 'Urgente' };
-RC.ETIQUETAS_DE_TIPO = ['Inicial', 'Inicial - Eproc', 'Decisão', 'Cumprimento', 'Homologação', 'Extinção', 'ED', 'Urgente', 'Saneadora', 'Sentença'];
+RC.ETIQUETAS_DE_TIPO = ['Inicial', 'Inicial - Eproc', 'Decisão', 'Cumprimento', 'Homologação', 'Extinção', 'ED', 'Urgente', 'Saneadora', 'Sentença',
+  'Ag. rodar no assistente', 'Minuta do assistente – conferir'];
 RC.SENTENCIANTE_FORA = 'fora';
 // Calcula o que vai acontecer, sem alterar nada. pedido: {cardId, destino, autor, distribuidor, sentenciante: nome|'fora'}.
 RC.planoReclassificacao = function (q, pedido) {
@@ -571,7 +726,7 @@ RC.planoReclassificacao = function (q, pedido) {
     adicionar: [], troca: null, pendencia: null, linhas: [], nota: '' };
   P.cabecalho = 'Reclassificado: ' + num + ' – ' + RC.ROTULO_TIPO[tipo] + ' → ' + RC.DESTINOS_RECLASS[pedido.destino] + ' (por ' + autor + ')';
   if (pedido.destino === 'saneador') {
-    P.lista = RC.LISTA_SANEADORES; P.adicionar = ['Saneadora'];
+    P.lista = RC.LISTA_SANEADORES; P.adicionar = ['Saneadora', RC.ETIQUETA_RODAR]; P.sistema = true;
   } else if (pedido.destino === 'sentenca') {
     var vinc = (card.labels || []).some(function (l) { return RC.norm(l.name) === 'vinculado'; }) &&
       RC.pessoaDaEquipe(((card.desc || '').match(/\*\*Vinculado a:\*\*\s*([^\s–(]+)/) || [])[1], q.equipe);
@@ -581,7 +736,8 @@ RC.planoReclassificacao = function (q, pedido) {
     var V = pedido.sentenciante;
     if (!V) return { erro: 'Indique quem fez a sentença embargada.' };
     P.lista = 'Embargos de Declaração'; P.dono = B || null; P.adicionar = ['ED'];
-    var ausente = q.regra && q.regra.ausentes.indexOf(V) >= 0;
+    var urgente = RC.temEtiqueta(card, ['Urgente']) || tipo === 'urgente';
+    var ausente = RC.estaDeFerias(q.regra, V) || (urgente && RC.ausenteHoje(q.regra, V));
     if (V === RC.SENTENCIANTE_FORA) {
       P.adicionar.push('Vinculado – fora da equipe');
       P.nota = 'Vinculado – fora da equipe: ' + (B ? 'fica com ' + B : 'fica sem responsável') + '.';
@@ -593,6 +749,7 @@ RC.planoReclassificacao = function (q, pedido) {
         if (!B) P.nota = 'ED vai para ' + V + ', que fez a sentença (o cartão estava sem responsável: sem compensação).';
         else if (RC.norm(B) === RC.norm(V)) P.nota = 'ED continua com ' + V + ', que fez a sentença.';
         else RC.compensarEdDeSentenca(q, P, V, B);
+        if (RC.ausenteHoje(q.regra, V)) P.nota = (P.nota ? P.nota + '\n' : '') + RC.avisoAusenteHoje(V);
       }
     }
     P.membro = P.dono;
@@ -624,7 +781,7 @@ RC.compensarEdDeSentenca = function (q, P, V, B) {
   } else if (!q.regra || RC.naAlternancia(q.regra, V, 'ed')) {
     P.pendencia = { v: V, tipo: 'ed', b: B };
     P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Pendência aberta: ' + RC.textoPend(P.pendencia) + '.');
-  } else P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Sem pendência: ' + V + ' está fora da alternância de embargos hoje.');
+  } else P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Sem pendência: ' + V + (RC.ausenteHoje(q.regra, V) ? ' está ausente hoje.' : ' está fora da alternância de embargos hoje.'));
 };
 // Executa. Retorna {erro} ou {plano, texto}. Sem compensação para Saneador e Sentença: quem recebeu fica com um a menos.
 RC.reclassificar = async function (cfg, pedido, log) {
@@ -638,7 +795,12 @@ RC.reclassificar = async function (cfg, pedido, log) {
     var idLabels = (P.card.labels || []).filter(function (l) { return tirar.indexOf(RC.norm(l.name)) < 0; }).map(function (l) { return l.id; });
     for (var nome of P.adicionar) idLabels.push(await RC.garantirEtiqueta(q.board.id, etqs, nome, RC.ETIQUETAS_TRELLO[nome]));
     // título, coluna, etiquetas e membro numa só chamada: o ciclo automático nunca vê o cartão sem dono numa coluna de tipo
-    var params = { name: P.num + (P.dono ? ' · ' + P.dono : ''), idLabels: idLabels.join(','), idMembers: RC.membrosCom(q, P.card, P.membro).join(',') };
+    var membrosP = RC.membrosCom(q, P.card, P.membro), sistema = RC.idContaSistema(q.membros, cfg);
+    if (sistema) {
+      membrosP = membrosP.filter(function (x) { return x !== sistema; });
+      if (P.sistema) membrosP.push(sistema);
+    }
+    var params = { name: P.num + (P.dono ? ' · ' + P.dono : ''), idLabels: idLabels.join(','), idMembers: membrosP.join(',') };
     var idLista = q.porNome[RC.norm(P.lista)].id;
     if (idLista !== P.card.idList) { params.idList = idLista; params.pos = 'bottom'; }
     await RC.trello('PUT', '/cards/' + P.card.id, params);
@@ -674,6 +836,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
   var b = await RC.trello('GET', '/boards/' + board, { fields: 'id,name' });
   var listas = await RC.trello('GET', '/boards/' + b.id + '/lists', { filter: 'open', fields: 'name' });
   var porNome = {}; listas.forEach(function (l) { porNome[RC.norm(l.name)] = l; });
+  if (!sim) await RC.migrarEtiquetas(b.id, log);
   var lResumo = porNome[RC.norm(RC.LISTA_RESUMO)];
   if (!lResumo) { log('Sem coluna "' + RC.LISTA_RESUMO + '".'); return null; }
 
@@ -729,7 +892,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
   }
   var depoisDaRegra = regraAc ? acoes.slice(acoes.indexOf(regraAc) + 1) : [];
   var regra = null, erroRegra = null, vezAnterior = null, regraDeOutroDia = false;
-  if (regraAc) { try { regra = RC.lerRegra(regraAc.data.text, equipe); } catch (e) { erroRegra = e.message; } }
+  if (regraAc) { try { regra = RC.lerRegra(regraAc.data.text, equipe, { outroDia: !ehHoje }); } catch (e) { erroRegra = e.message; } }
   else {
     // sem regra neste RESUMO (ex.: à noite, com o RESUMO do dia seguinte já criado): usa a regra mais recente de um RESUMO anterior,
     // só para urgentes posteriores e devoluções (a distribuição inicial e a complementar exigem a regra do próprio dia)
@@ -739,7 +902,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       var rg = null;
       for (var j = aco.length - 1; j >= 0; j--) { if (RC.RE_REGRA.test(aco[j].data.text || '')) { rg = aco[j]; break; } }
       if (!rg) continue;
-      try { regra = RC.lerRegra(rg.data.text, equipe); regraDeOutroDia = true; } catch (e) { regra = null; }
+      try { regra = RC.lerRegra(rg.data.text, equipe, { outroDia: true }); regraDeOutroDia = true; } catch (e) { regra = null; }
       vezAnterior = RC.lerProximo(aco.filter(nossos).map(function (x) { return x.data.text; }));
       break;
     }
@@ -788,7 +951,8 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
     item.card.name = item.num + ' · ' + nome;
   }
 
-  var jaDistribuiu = !!regraAc && depoisDaRegra.some(function (a) { return nossos(a) && /distribuição (aplicada|corrigida|que seria aplicada)/i.test(a.data.text || ''); });
+  // "Nada a distribuir" também atende a regra: sem isso, ela era respondida de novo a cada ciclo de 2 minutos
+  var jaDistribuiu = !!regraAc && depoisDaRegra.some(function (a) { return nossos(a) && /distribuição (aplicada|corrigida|que seria aplicada)|nada a distribuir:/i.test(a.data.text || ''); });
   var vez = RC.lerProximo(acoes.filter(nossos).map(function (a) { return a.data.text; })) || vezAnterior || RC.lerProximo(textosPend);
   var houveGravacao = false;
 
@@ -841,6 +1005,17 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
         feito.push((sim ? 'simulados ' : 'distribuídos ') + fila.length);
         jaDistribuiu = true;
       }
+    }
+    // v3.1.0: junto com a regra saem os saneadores com minuta pronta, entre quem está em conferência
+    if (jaDistribuiu && porNome[RC.norm(RC.LISTA_SANEADORES)] && RC.grupoConferencia(regra).length) {
+      try {
+        var san = await RC.distribuirSaneadores(cfg, null, log);
+        if (san.distribuidos) {
+          acoes.push({ date: new Date().toISOString(), data: { text: san.texto } });
+          san.distribuidos.forEach(function (x) { var cs = cardsTodos.find(function (c) { return c.id === x.id; }); if (cs && !sim) cs.name = x.num + ' · ' + x.nome; });
+          feito.push('saneadores p/ conferência ' + san.distribuidos.length);
+        }
+      } catch (e) { log('⚠ Saneadores: ' + e.message); }
     }
   }
 
@@ -932,7 +1107,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
     if (RC.norm(donoAtual(cardD)) !== RC.norm(autor)) { await recusa('o cartão não é seu (está com ' + (donoAtual(cardD) || 'ninguém') + ').'); continue; }
     if (!regra) { await recusa('não há regra válida em "' + resumo.name + '" para saber quem está na vez.'); continue; }
     var g = regra.restante.length ? regra.restante : RC.grupoDaVez(regra);
-    var cand = g.filter(function (p) { return estagiarios.indexOf(p) < 0 && regra.ausentes.indexOf(p) < 0; });
+    var cand = g.filter(function (p) { return estagiarios.indexOf(p) < 0 && !RC.estaAusente(regra, p); });
     if (!cand.length) { await recusa('a regra do dia não tem alternância para redistribuir; o distribuidor precisa indicar.'); continue; }
     var iv = RC.inicioDaVez(g, vez), novoDono = null;
     for (var s = 0; s < g.length; s++) { var pc = g[(iv + s) % g.length]; if (cand.indexOf(pc) >= 0) { novoDono = pc; iv = (iv + s) % g.length; break; } }
@@ -968,7 +1143,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
   }
 
   // 5) v2.8.0: COMPENSAÇÃO pedida no RESUMO por quem está com o cartão
-  var listaOk = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO]).map(RC.norm);
+  var listaOk = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO, RC.LISTA_SANEADORES]).map(RC.norm);
   var jaCompensados = {};      // números já envolvidos numa compensação automática (não entram de novo como troca)
   textosPend.concat(acoes.filter(nossos).map(function (x) { return x.data.text || ''; })).forEach(function (t) {
     if (!/compensação feita/i.test(t)) return;
@@ -1008,27 +1183,22 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       var donoP = RC.pessoaDaEquipe(donoAtual(cardP), equipe) || donoAtual(cardP);
       if (!autorC || RC.norm(donoP) !== RC.norm(autorC)) { await recusaC('só quem está com o cartão pode pedir a compensação (o cartão está com ' + (donoP || 'ninguém') + ').'); continue; }
       if (RC.norm(V) === RC.norm(autorC)) { await recusaC('o assessor indicado é você mesmo.'); continue; }
-      if (regra && regra.ausentes.indexOf(V) >= 0) { await recusaC(V + ' está em "Ausentes" na regra do dia – combine à mão com quem distribui.'); continue; }
+      if (RC.estaDeFerias(regra, V)) { await recusaC(RC.msgFerias(V)); continue; }
       var tipoP = RC.tipoDoPedido(colP, cardP.labels);
       if (!tipoP) { await recusaC('não consegui saber o tipo do processo pela coluna nem pela etiqueta.'); continue; }
-      // candidatos à troca: cartões das colunas de tipo
-      var cands = [];
-      RC.COLS_DIST.forEach(function (col) {
-        var l = porNome[RC.norm(col)]; if (!l) return;
-        cardsTodos.filter(function (c) { return c.idList === l.id; }).forEach(function (c) {
-          var bloq = (c.labels || []).some(function (lb) { return /^(vinculado|pedido)/.test(RC.norm(lb.name || '')); }) || !!jaCompensados[numDe(c.name)];
-          cands.push({ id: c.id, num: numDe(c.name), tipo: RC.tipoDoCartao(col, c.labels), dono: RC.pessoaDaEquipe(donoAtual(c), equipe) || donoAtual(c), pos: c.pos, card: c, bloqueado: bloq });
-        });
-      });
+      var urgenteP = tipoP === 'urgente' || RC.norm(colP) === 'urgentes' || RC.temEtiqueta(cardP, ['Urgente']);
+      if (urgenteP && RC.ausenteHoje(regra, V)) { await recusaC(RC.msgFerias(V)); continue; }
+      var cands = RC.candidatosTroca(porNome, cardsTodos, equipe, donoAtual, jaCompensados);
       var esc = RC.escolherTroca(cands, tipoP, V, cardP.id);
       var itemP = { id: cardP.id, num: numC, card: cardP };
       await gravarDono(itemP, V); await ajustarCartao(cardP, V); houveGravacao = true;
       jaCompensados[numC] = 1;
-      var info = RC.infoTipo(tipoP), linhasC;
+      var info = { singular: RC.nomeTipo(tipoP), plural: RC.nomeTipo(tipoP, true) }, linhasC;
+      var alterna = tipoP === 'saneador' ? RC.naConferencia(regra, V) : (regra ? RC.naAlternancia(regra, V, tipoP) : false);
       if (esc) {
         await gravarDono(esc.cand, autorC); await ajustarCartao(esc.cand.card, autorC);
         jaCompensados[esc.cand.num] = 1;
-        var tipoT = RC.infoTipo(esc.cand.tipo).singular;
+        var tipoT = RC.nomeTipo(esc.cand.tipo);
         if (!sim) {
           await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + esc.cand.num + ' – motivo: ' + cmd.motivo + '\n(automática, pedida por ' + autorC + ' no RESUMO: ' + numC + ' → ' + V + '; em troca ' + esc.cand.num + ' → ' + autorC + ')' });
           await RC.trello('POST', '/cards/' + esc.cand.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + numC + ' – motivo: ' + cmd.motivo + '\n(automática: este cartão passou de ' + V + ' para ' + autorC + ' em troca do ' + numC + ', que foi para ' + V + ')' });
@@ -1036,12 +1206,13 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
         linhasC = ['Compensação feita – ' + numC + ' (' + cmd.motivo + ', pedida por ' + autorC + '):',
           '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
           '- em troca: ' + esc.cand.num + ' → ' + arroba(autorC) + ' (' + tipoT + ') – ' + (esc.via === 'mesmo tipo' ? 'cartão mais recente de ' + V + ' do mesmo tipo' : 'sem ' + info.singular + ' de ' + V + ' para trocar: decisão ↔ cumprimento')];
-      } else if (regra && !RC.naAlternancia(regra, V, tipoP)) {   // v2.9.0: fora da alternância → vai sem pendência
-        if (!sim) await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO pedida por ' + autorC + ' – motivo: ' + cmd.motivo + '. Cartão passou para ' + V + '. Sem cartão para trocar e sem pendência (' + V + ' está fora da alternância de ' + info.plural + ' hoje).' });
+      } else if (regra && !alterna) {   // v2.9.0: fora da alternância → vai sem pendência
+        var porque = RC.ausenteHoje(regra, V) ? ' está ausente hoje' : ' está fora da alternância de ' + info.plural + ' hoje';
+        if (!sim) await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO pedida por ' + autorC + ' – motivo: ' + cmd.motivo + '. Cartão passou para ' + V + '. Sem cartão para trocar e sem pendência (' + V + porque + ').' });
         linhasC = ['Compensação feita – ' + numC + ' (' + cmd.motivo + ', pedida por ' + autorC + '):',
           '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
           '- ' + V + ' não tem ' + (tipoP === 'decisao' || tipoP === 'cumprimento' ? 'decisão nem cumprimento' : info.singular) + ' para trocar (fora das colunas de fase).',
-          'Sem pendência: ' + V + ' está fora da alternância de ' + info.plural + ' hoje.'];
+          'Sem pendência: ' + V + porque + '.'];
       } else {
         var pnova = { v: V, tipo: tipoP, b: autorC };
         pend.push(pnova);
@@ -1051,6 +1222,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
           '- ' + V + ' não tem ' + (tipoP === 'decisao' || tipoP === 'cumprimento' ? 'decisão nem cumprimento' : info.singular) + ' para trocar (fora das colunas de fase).',
           'Pendência aberta: ' + RC.textoPend(pnova) + '.'];
       }
+      if (RC.ausenteHoje(regra, V)) linhasC.push(RC.avisoAusenteHoje(V));
       await comentar(linhasC.join('\n'));
       feito.push('compensação ' + numC + ' → ' + V + (esc ? ' ↔ ' + esc.cand.num + ' → ' + autorC : (linhasC.some(function (l) { return /^Pendência aberta/.test(l); }) ? ' (pendência)' : ' (sem troca)')));
     }

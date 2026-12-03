@@ -47,10 +47,18 @@ RC.ETIQUETAS_TRELLO = {
   'ED': 'yellow', 'Urgente': 'red', 'Vinculado': 'green_dark', 'Vinculado – fora da equipe': 'yellow_dark',
   'Pedido s/ decisão anterior': 'blue_dark',
   'Devolvido pela Dra.': 'orange_dark',
-  'Com minuta do assistente para conferência': 'sky_dark'
+  'Ag. rodar no assistente': 'yellow_dark',
+  'Minuta do assistente – conferir': 'green_light'
 };
-// v2.9.0: etiqueta dos saneadores distribuídos para conferência.
-RC.ETIQUETA_CONFERENCIA = 'Com minuta do assistente para conferência';
+// v3.1.0: etiquetas do fluxo dos saneadores (na entrada → minuta pronta para conferir) e os nomes que tinham antes.
+RC.ETIQUETA_RODAR = 'Ag. rodar no assistente';
+RC.ETIQUETA_CONFERENCIA = 'Minuta do assistente – conferir';
+RC.ETIQUETAS_ANTIGAS = [
+  { novo: RC.ETIQUETA_RODAR, antigas: ['Ag. Minuta Claudio'] },
+  { novo: RC.ETIQUETA_CONFERENCIA, antigas: ['Minuta Claudio - Conferência', 'Com minuta do assistente para conferência'] }
+];
+RC.RESPONSAVEL_SANEADORES = 'Isabele';            // quem roda os saneadores no assistente
+RC.CONTA_AUTOMACAO = 'quintavaradefamilia';       // conta do sistema: fica no cartão enquanto o saneador aguarda o assistente
 
 RC.EQUIPE_PADRAO = [
   { nome: 'Aline',   apelidos: ['aline'],          trello: '', login: '08782859973.asr' },
@@ -176,7 +184,7 @@ RC.MSG_RECARREGAR = 'A extensão foi atualizada ou recarregada. Aperte F5 nesta 
 
 RC.getConfig = async function () {
   if (!RC.contextoOk()) throw new Error(RC.MSG_RECARREGAR);
-  var c = await chrome.storage.local.get(['equipe', 'trelloBoard', 'incluirLembretes', 'enviarAuto', 'trelloKey', 'trelloToken', 'distSimulacao', 'estagiarios', 'feriados']);
+  var c = await chrome.storage.local.get(['equipe', 'trelloBoard', 'incluirLembretes', 'enviarAuto', 'trelloKey', 'trelloToken', 'distSimulacao', 'estagiarios', 'feriados', 'responsavelSaneadores', 'contaAutomacao']);
   return {
     // Completa logins que não estão nas Opções salvas com os padrões (pelo nome).
     equipe: (Array.isArray(c.equipe) && c.equipe.length ? c.equipe : RC.EQUIPE_PADRAO).map(function (e) {
@@ -188,6 +196,8 @@ RC.getConfig = async function () {
     feriados: Array.isArray(c.feriados) && c.feriados.length ? c.feriados : RC.FERIADOS_PADRAO,
     distSimulacao: c.distSimulacao !== false,
     estagiarios: Array.isArray(c.estagiarios) && c.estagiarios.length ? c.estagiarios : ['Gustavo'],
+    responsavelSaneadores: c.responsavelSaneadores || RC.RESPONSAVEL_SANEADORES,
+    contaAutomacao: c.contaAutomacao || RC.CONTA_AUTOMACAO,
     incluirLembretes: !!c.incluirLembretes,
     enviarAuto: !!c.enviarAuto,
     trelloPronto: !!(c.trelloKey && c.trelloToken && c.trelloBoard)

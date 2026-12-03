@@ -62,17 +62,19 @@ RC.PU.podeDistribuir = function (nome) {
   return !d.length || d.some(function (x) { return RC.norm(x) === RC.norm(nome); });
 };
 
-// "Saneadores prontos": quem distribui e quem está marcado como quem gera as minutas na regra de hoje.
-RC.PU.podeVerSaneadores = function (nome, regraHoje) {
+// "Saneadores rodados": quem distribui e quem roda os saneadores no assistente.
+RC.PU.responsavelSaneadores = function () { return CONFIG.responsavelSaneadores || RC.RESPONSAVEL_SANEADORES; };
+RC.PU.podeMarcarMinuta = function (nome) {
   if (!nome) return false;
-  return RC.PU.podeDistribuir(nome) || !!(regraHoje && regraHoje.geradores.indexOf(nome) >= 0);
+  return RC.PU.podeDistribuir(nome) || RC.norm(nome) === RC.norm(RC.PU.responsavelSaneadores());
 };
 
 // Configuração no formato que o motor (distribuir.js) espera.
 RC.PU.cfg = function (boardId) {
   return {
     equipe: RC.PU.equipe(), trelloBoard: boardId, distSimulacao: !!CONFIG.simulacao,
-    estagiarios: CONFIG.estagiarios || [], trelloPronto: true, incluirLembretes: false, enviarAuto: false
+    estagiarios: CONFIG.estagiarios || [], distribuidores: CONFIG.distribuidores || [], responsavelSaneadores: RC.PU.responsavelSaneadores(),
+    contaAutomacao: CONFIG.contaAutomacao || RC.CONTA_AUTOMACAO, trelloPronto: true, incluirLembretes: false, enviarAuto: false
   };
 };
 
@@ -120,16 +122,16 @@ RC.PU.contexto = async function (boardId) {
   var rh = ultimaRegra(ctx.acoes);
   if (rh) {
     ctx.regraHojeTexto = rh.data.text;
-    try { ctx.regraHoje = RC.lerRegra(rh.data.text, RC.PU.equipe()); } catch (e) { ctx.regraHoje = null; }
+    try { ctx.regraHoje = RC.lerRegra(rh.data.text, RC.PU.equipe(), { outroDia: !ctx.ehHoje }); } catch (e) { ctx.regraHoje = null; }
     var depois = ctx.acoes.slice(ctx.acoes.indexOf(rh) + 1);
-    ctx.jaDistribuiuHoje = depois.some(function (a) { return nossos(a) && /distribuição (aplicada|corrigida|que seria aplicada)/i.test(a.data.text || ''); });
+    ctx.jaDistribuiuHoje = depois.some(function (a) { return nossos(a) && /distribuição (aplicada|corrigida|que seria aplicada)|nada a distribuir:/i.test(a.data.text || ''); });
   }
   for (var r1 of ctx.resumos.slice(0, 6)) {
     var rg = ultimaRegra(porResumo[r1.id] || []);
     if (rg) { ctx.regraAnteriorTexto = rg.data.text; break; }
   }
   // regra que o motor usaria agora: a deste RESUMO ou, sem nenhuma nele, a mais recente de outro
-  try { ctx.regraVigente = rh ? ctx.regraHoje : (ctx.regraAnteriorTexto ? RC.lerRegra(ctx.regraAnteriorTexto, RC.PU.equipe()) : null); }
+  try { ctx.regraVigente = rh ? ctx.regraHoje : (ctx.regraAnteriorTexto ? RC.lerRegra(ctx.regraAnteriorTexto, RC.PU.equipe(), { outroDia: true }) : null); }
   catch (e) { ctx.regraVigente = null; }
   ctx.vez = RC.lerProximo(ctx.acoes.filter(nossos).map(function (a) { return a.data.text; })) || ctx.vezAnterior;
   ctx.cards = await RC.trello('GET', '/boards/' + b.id + '/cards', { filter: 'open', fields: 'name,desc,labels,pos,idList,idMembers' });
@@ -154,26 +156,28 @@ RC.PU.fila = function (ctx) {
 };
 
 // ---------------------------------------------------------------- regra: formulário <-> texto
-// Estado do formulário: { Nome: { tipos: { decisao: { on: true, n: 8 } }, sentenca: bool, gera: bool, conf: { on, n }, restante: bool, ausente: bool } }
+// Estado do formulário: { Nome: { tipos: { decisao: { on: true, n: 8 } }, sentenca: bool, conf: { on, n }, restante: bool, ausente: bool (férias), ausenteHoje: bool } }
 RC.PU.TIPOS_FORM = ['inicial', 'decisao', 'cumprimento', 'homologacao', 'extincao', 'ed', 'urgente'];
 
 RC.PU.estadoVazio = function () {
   var e = {};
   RC.PU.nomes().forEach(function (n) {
-    e[n] = { tipos: {}, sentenca: false, gera: false, conf: { on: false, n: '' }, restante: false, ausente: false };
+    e[n] = { tipos: {}, sentenca: false, conf: { on: false, n: '' }, restante: false, ausente: false, ausenteHoje: false };
     RC.PU.TIPOS_FORM.forEach(function (t) { e[n].tipos[t] = { on: false, n: '' }; });
   });
   return e;
 };
 
 // Preenche o formulário a partir do texto de uma regra já usada.
-RC.PU.estadoDaRegra = function (texto) {
-  var e = RC.PU.estadoVazio(), eq = RC.PU.equipe(), r;
-  try { r = RC.lerRegra(texto, eq); } catch (x) { return e; }
+// deHoje: o texto é a regra de hoje (só então "Ausente hoje" volta marcado).
+RC.PU.estadoDaRegra = function (texto, deHoje) {
+  var e = RC.PU.estadoVazio(), eq = RC.PU.equipe(), r, ausHoje = [];
+  // lida como "de outro dia" para conservar os tipos de quem está ausente só hoje
+  try { r = RC.lerRegra(texto, eq, { outroDia: true }); if (deHoje) ausHoje = RC.lerRegra(texto, eq).ausentesHoje; } catch (x) { return e; }
+  ausHoje.forEach(function (p) { if (e[p]) e[p].ausenteHoje = true; });
   r.cotas.forEach(function (q) { if (e[q.pessoa] && e[q.pessoa].tipos[q.tipo]) e[q.pessoa].tipos[q.tipo] = { on: true, n: q.n }; });
   Object.keys(r.claims).forEach(function (t) { r.claims[t].forEach(function (p) { if (e[p] && e[p].tipos[t]) e[p].tipos[t] = { on: true, n: '' }; }); });
   r.restante.forEach(function (p) { if (e[p]) e[p].restante = true; });
-  r.geradores.forEach(function (p) { if (e[p]) e[p].gera = true; });
   r.conferencia.forEach(function (x) { if (e[x.pessoa]) e[x.pessoa].conf = { on: true, n: x.n == null ? '' : x.n }; });
   r.ausentes.forEach(function (p) { if (e[p]) e[p].ausente = true; });
   String(texto).split('\n').forEach(function (l) {             // "Maicon: sentença" (o motor ignora, mas fica registrado)
@@ -186,7 +190,7 @@ RC.PU.estadoDaRegra = function (texto) {
 
 // Monta o texto da regra no formato que o motor lê.
 RC.PU.textoDaRegra = function (estado) {
-  var L = ['@board REGRA'], restante = [], ausentes = [];
+  var L = ['@board REGRA'], restante = [], ausentes = [], hoje = [];
   RC.PU.nomes().forEach(function (nome) {
     var s = estado[nome]; if (!s) return;
     if (s.ausente) { ausentes.push(nome); return; }
@@ -197,7 +201,7 @@ RC.PU.textoDaRegra = function (estado) {
       itens.push(n > 0 ? n + ' ' + (n === 1 ? info.singular : info.plural) : info.plural);
     });
     if (s.sentenca) itens.push('sentença');
-    if (s.gera) itens.push('saneador');
+    if (s.ausenteHoje) hoje.push(nome);       // os tipos ficam no texto, para voltarem no dia seguinte
     if (s.conf && s.conf.on) {
       var q = parseInt(s.conf.n, 10);
       itens.push(q > 0 ? q + (q === 1 ? ' saneador' : ' saneadores') + ' para conferência' : 'conferência de saneadores');
@@ -207,6 +211,7 @@ RC.PU.textoDaRegra = function (estado) {
   });
   if (restante.length) L.push('Restante: ' + restante.join(', '));
   if (ausentes.length) L.push('Ausentes: ' + ausentes.join(', '));
+  if (hoje.length) L.push('Ausente hoje: ' + hoje.join(', '));
   return L.join('\n');
 };
 
@@ -217,8 +222,14 @@ RC.PU.previa = function (ctx, texto) {
   var regra;
   try { regra = RC.lerRegra(texto, RC.PU.equipe()); } catch (e) { return { erro: 'Regra incompleta: ' + e.message + '.' }; }
   var fila = RC.PU.fila(ctx);
-  // sem cartão comum na fila, a regra ainda vale a pena registrar se marca saneadores
-  if (!fila.length) return { regra: regra, fila: fila, vazio: true, registravel: !!(regra.conferencia.length || regra.geradores.length) };
+  // saneadores com minuta pronta (ctx.conf vem de RC.prepararConferencia, na tela da regra)
+  var san = null;
+  if (ctx.conf && ctx.conf.cards.length) {
+    san = { cards: ctx.conf.cards, ninguem: !RC.grupoConferencia(regra).length,
+      d: RC.calcularConferencia(ctx.conf.cards, regra, ctx.conf.vez, ctx.conf.jaHoje, ctx.conf.pend) };
+  }
+  // sem cartão comum na fila, a regra ainda vale a pena registrar se marca quem confere saneadores
+  if (!fila.length) return { regra: regra, fila: fila, san: san, vazio: true, registravel: !!regra.conferencia.length };
   var d;
   try { d = RC.calcularDistribuicao(fila, regra, RC.PU.nomes(), ctx.vezAnterior, ctx.pend); }
   catch (e) { return { erro: e.message.charAt(0).toUpperCase() + e.message.slice(1) + '.' }; }
@@ -229,7 +240,7 @@ RC.PU.previa = function (ctx, texto) {
     totais[p][c.tipo] = (totais[p][c.tipo] || 0) + 1; totais[p].total++;
   });
   var gv = RC.grupoDaVez(regra);
-  return { regra: regra, fila: fila, d: d, totais: totais, comeca: gv[RC.inicioDaVez(gv, ctx.vezAnterior)] || null };
+  return { regra: regra, fila: fila, san: san, d: d, totais: totais, comeca: gv[RC.inicioDaVez(gv, ctx.vezAnterior)] || null };
 };
 
 // ---------------------------------------------------------------- compensação: verificação antes de pedir
@@ -249,16 +260,19 @@ RC.PU.previaCompensacao = function (ctx, cardId, autor, V) {
   var num = RC.PU.numDe(card.name);
   if (!RC.NUM_RE.test(num)) return { erro: 'O título do cartão não tem número de processo.' };
   var col = ctx.nomeLista[card.idList] || '';
-  var ok = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO]).map(RC.norm);
-  if (ok.indexOf(RC.norm(col)) < 0) return { erro: 'O cartão está na coluna "' + col + '". A compensação vale para as colunas de tipo e para "' + RC.LISTA_MINUTANDO + '".' };
+  var ok = RC.COLS_DIST.concat([RC.LISTA_MINUTANDO, RC.LISTA_SANEADORES]).map(RC.norm);
+  if (ok.indexOf(RC.norm(col)) < 0) return { erro: 'O cartão está na coluna "' + col + '". A compensação vale para as colunas de tipo, "' + RC.LISTA_SANEADORES + '" e "' + RC.LISTA_MINUTANDO + '".' };
   var dono = RC.pessoaDaEquipe(RC.donoDoTitulo(card.name), eq) || RC.donoDoTitulo(card.name);
   if (!autor) return { erro: 'Não reconheci você na equipe. Peça para incluir seu usuário do Trello nas configurações do Power-Up.' };
   if (!dono || RC.norm(dono) !== RC.norm(autor)) return { erro: 'Só quem está com o cartão pode pedir a compensação. Este cartão está com ' + (dono || 'ninguém') + '.' };
   if (!V) return { num: num, dono: dono, pronto: false };
   if (RC.norm(V) === RC.norm(autor)) return { erro: 'O assessor indicado é você mesma(o).' };
-  if (ctx.regraHoje && ctx.regraHoje.ausentes.indexOf(V) >= 0) return { erro: V + ' está como ausente na regra de hoje. Combine à mão com quem distribui.' };
+  var deFerias = V + ' está como ausente na regra de hoje. Combine à mão com quem distribui.';
+  if (RC.estaDeFerias(ctx.regraHoje, V)) return { erro: deFerias };
   var tipo = RC.tipoDoPedido(col, card.labels);
   if (!tipo) return { erro: 'Não consegui saber o tipo do processo pela coluna nem pela etiqueta.' };
+  var ausenteHoje = RC.ausenteHoje(ctx.regraHoje, V);
+  if (ausenteHoje && (tipo === 'urgente' || RC.norm(col) === 'urgentes' || RC.temEtiqueta(card, ['Urgente']))) return { erro: deFerias };
   var ja = {};
   var sim = !!CONFIG.simulacao;
   var nossos = ctx.acoes.map(function (a) { return a.data.text || ''; }).filter(function (t) { return sim ? t.indexOf(RC.SIM) === 0 : t.indexOf(RC.SIM) !== 0; });
@@ -266,17 +280,11 @@ RC.PU.previaCompensacao = function (ctx, cardId, autor, V) {
     if (!/compensação feita/i.test(t)) return;
     (String(t).match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { ja[n] = 1; });
   });
-  var cands = [];
-  RC.COLS_DIST.forEach(function (c2) {
-    var l = ctx.porNome[RC.norm(c2)]; if (!l) return;
-    ctx.cards.filter(function (c) { return c.idList === l.id; }).forEach(function (c) {
-      var bloq = (c.labels || []).some(function (lb) { return /^(vinculado|pedido)/.test(RC.norm(lb.name || '')); }) || !!ja[RC.PU.numDe(c.name)];
-      cands.push({ id: c.id, num: RC.PU.numDe(c.name), tipo: RC.tipoDoCartao(c2, c.labels), dono: RC.pessoaDaEquipe(RC.donoDoTitulo(c.name), eq) || RC.donoDoTitulo(c.name), pos: c.pos, card: c, bloqueado: bloq });
-    });
-  });
+  var cands = RC.candidatosTroca(ctx.porNome, ctx.cards, eq, function (c) { return RC.donoDoTitulo(c.name); }, ja);
   var esc = RC.escolherTroca(cands, tipo, V, card.id);
-  var semPendencia = !esc && !!ctx.regraVigente && !RC.naAlternancia(ctx.regraVigente, V, tipo);
-  return { num: num, dono: dono, tipo: tipo, troca: esc, semPendencia: semPendencia, pronto: true, card: card };
+  var alterna = !!ctx.regraVigente && (tipo === 'saneador' ? RC.naConferencia(ctx.regraVigente, V) : RC.naAlternancia(ctx.regraVigente, V, tipo));
+  var semPendencia = !esc && !!ctx.regraVigente && !alterna;
+  return { num: num, dono: dono, tipo: tipo, troca: esc, semPendencia: semPendencia, ausenteHoje: ausenteHoje, pronto: true, card: card };
 };
 
 // ---------------------------------------------------------------- reclassificação: sugestão de quem fez a sentença embargada

@@ -26,13 +26,13 @@ pre { white-space: pre-wrap; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo
 .log { max-height: 160px; overflow: auto; }
 
 /* tabela da regra */
-.tabela-regra { border-collapse: collapse; width: 100%; font-size: 13px; }
-.tabela-regra th, .tabela-regra td { border-bottom: 1px solid var(--borda); padding: 6px 4px; text-align: center; vertical-align: middle; }
-.tabela-regra th { font-size: 12px; color: var(--suave); font-weight: 600; }
+.tabela-regra { border-collapse: collapse; width: 100%; font-size: 12px; }
+.tabela-regra th, .tabela-regra td { border-bottom: 1px solid var(--borda); padding: 5px 1px; text-align: center; vertical-align: middle; }
+.tabela-regra th { font-size: 11px; line-height: 1.2; color: var(--suave); font-weight: 600; white-space: normal; }
 .tabela-regra td:first-child, .tabela-regra th:first-child { text-align: left; font-weight: 600; padding-left: 0; white-space: nowrap; }
 .tabela-regra tr.ausente td:not(:first-child):not(.col-ausente) { opacity: .3; }
 .tabela-regra input[type=checkbox] { width: 16px; height: 16px; cursor: pointer; vertical-align: middle; }
-.tabela-regra input[type=number] { width: 58px; padding: 2px 4px; margin-top: 3px; display: block; margin-left: auto; margin-right: auto; font-size: 12px; }
+.tabela-regra input[type=number] { width: 42px; box-sizing: border-box; padding: 2px; margin-top: 3px; display: block; margin-left: auto; margin-right: auto; font-size: 11px; text-align: center; }
 .tabela-regra .sep { border-left: 1px solid var(--borda); }
 .rolagem { overflow-x: auto; }
 .totais { border-collapse: collapse; font-size: 13px; margin: 6px 0; }

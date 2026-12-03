@@ -4,6 +4,7 @@ Quatro botões dentro do Trello, sem nada para instalar no computador de ningué
 
 - **Regra do dia** (topo do quadro, só para quem distribui): formulário com uma linha por pessoa, já preenchido com a última regra, prévia da distribuição e botão "Aplicar". As colunas "Saneador (gera minutas)" e "Saneador (conferência)" marcam quem gera e quem confere; o número na conferência é o limite por dia.
 - **Saneadores prontos** (topo do quadro, para quem distribui e quem está marcado como quem gera): lista os cartões sem dono de "Decisão Saneadora" e distribui os marcados para conferência, com vez própria.
+- **Desde a v3.1.0:** o botão "Saneadores prontos" virou **"Saneadores rodados"** (quadro) e **"Saneador rodado"** (cartão): troca "Ag. rodar no assistente" por "Minuta do assistente – conferir" e avisa no RESUMO. A distribuição para conferência sai ao aplicar a **Regra do dia**. A coluna "gera minutas" saiu (`responsavelSaneadores` no `config.js`), "Ausente" virou "Férias" e há a coluna "Ausente (1 dia)". "Pedir compensação" vale também em "Decisão Saneadora". Onde o texto abaixo divergir, vale este item.
 - **Pedir compensação** (no cartão, nas colunas de tipo e em "Minutando"): motivo e assessor em listas, mostra qual cartão volta em troca e faz a compensação na hora. Sem cartão para trocar, só abre pendência se quem recebe alterna aquele tipo no dia.
 - **Reclassificar** (no cartão, nas colunas de tipo, para quem está com ele ou distribui): Saneador, Sentença de mérito ou ED de sentença de mérito.
 

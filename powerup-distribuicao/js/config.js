@@ -19,10 +19,8 @@ var CONFIG = {
   // Usuário do Trello da conta usada pela extensão (a que posta a rodada automática).
   // Os comentários dessa conta não contam como troca manual, igual na extensão.
   contaAutomacao: 'quintavaradefamilia',
-
-  // Quem roda os saneadores no assistente.
   responsavelSaneadores: 'Isabele',
-  
+
   // true = não altera cartões; só comenta "[SIMULAÇÃO] ..." no RESUMO (igual ao modo simulação da extensão).
   simulacao: false,
 

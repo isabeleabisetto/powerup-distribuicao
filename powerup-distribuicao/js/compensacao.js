@@ -43,18 +43,19 @@
       var p = RC.PU.previaCompensacao(ctx, cardId, eu, V);
       if (p.erro) box.innerHTML = aviso('erro', esc(p.erro));
       else if (p.troca) {
-        var tipoT = RC.infoTipo(p.troca.cand.tipo).singular;
+        var tipoT = RC.nomeTipo(p.troca.cand.tipo);
         box.innerHTML = aviso('info', 'Este processo vai para <b>' + esc(V) + '</b>.<br>Em troca, você recebe o <span class="processo">' + esc(p.troca.cand.num) +
-          '</span> (' + esc(tipoT) + (p.troca.via === 'mesmo tipo' ? ', o mais recente de ' + esc(V) + ' desse tipo' :', porque ' + esc(V) + ' não tem ' + esc(RC.infoTipo(p.tipo).singular) + ' para trocar') + ').');
+          '</span> (' + esc(tipoT) + (p.troca.via === 'mesmo tipo' ? ', o mais recente de ' + esc(V) + ' desse tipo' :', porque ' + esc(V) + ' não tem ' + esc(RC.nomeTipo(p.tipo)) + ' para trocar') + ').');
         btn.disabled = !motivo;
       } else if (p.semPendencia) {
-        box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, sem cartão em troca e <b>sem pendência</b>: ' + esc(V) + ' está fora da alternância de ' + esc(RC.infoTipo(p.tipo).plural) + ' hoje.');
+        box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, sem cartão em troca e <b>sem pendência</b>' + (p.ausenteHoje ? '.' : ': ' + esc(V) + ' está fora da alternância de ' + esc(RC.nomeTipo(p.tipo, true)) + ' hoje.'));
         btn.disabled = !motivo;
       } else {
         box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, mas ' + esc(V) + ' não tem cartão do mesmo tipo para trocar agora. Fica a pendência "' +
-          esc(RC.textoPend({ v: V, tipo: p.tipo, b: eu })) + '", quitada na próxima alternância.');
+          esc(RC.textoPend({ v: V, tipo: p.tipo, b: eu })) + '", quitada na próxima ' + (p.tipo === 'saneador' ? 'distribuição de saneadores' : 'alternância') + '.');
         btn.disabled = !motivo;
       }
+      if (!p.erro && p.ausenteHoje) box.innerHTML += aviso('atencao', esc(RC.avisoAusenteHoje(V)));
     }
     RC.PU.ajustarAltura();
   }

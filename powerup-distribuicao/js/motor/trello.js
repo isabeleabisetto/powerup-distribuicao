@@ -35,6 +35,7 @@ RC.enviarTrello = async function (res, cfg, log) {
     L[n] = l.id;
   }
 
+  await RC.migrarEtiquetas(idBoard, log);   // antes de garantir as etiquetas, para não duplicar as renomeadas
   var etqs = await RC.trello('GET', '/boards/' + idBoard + '/labels', { limit: 1000, fields: 'name,color' });
   var E = {};
   for (var nome in RC.ETIQUETAS_TRELLO) E[nome] = await RC.garantirEtiqueta(idBoard, etqs, nome, RC.ETIQUETAS_TRELLO[nome]);
@@ -101,7 +102,13 @@ RC.enviarTrello = async function (res, cfg, log) {
     // No banco, só a sentença vinculada ao Maicon já sai atribuída; as demais ele pega quando escolher.
     var sugerido = (it.vinculo && it.vinculo.naEquipe) ? it.vinculo.assessor : it.autorSugerido;
     // v2.8.0: nas colunas distribuídas o cartão sai sem membro (vínculo/autor é só sinalização; compensação pelo RESUMO).
-    if (sugerido && dest !== 'divisao') { var mid = membroDe(sugerido); if (mid) params.idMembers = mid; }
+    if (sugerido && dest !== 'divisao' && dest !== 'saneador') { var mid = membroDe(sugerido); if (mid) params.idMembers = mid; }
+    // v3.1.0: saneador entra aguardando o assistente, com a conta do sistema como membro e sem nome no título.
+    if (dest === 'saneador') {
+      params.idLabels = idLabels.concat(E[RC.ETIQUETA_RODAR]).filter(Boolean).join(',');
+      var sistema = RC.idContaSistema(membros, cfg);
+      if (sistema) params.idMembers = sistema;
+    }
     await RC.trello('POST', '/cards', params);
     criados++;
     if (criados % 5 === 0) log('Trello: ' + criados + ' cartões criados…');
