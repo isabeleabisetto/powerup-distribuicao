@@ -125,14 +125,14 @@
   async function aplicar() {
     if (!ultimaPrevia || ultimaPrevia.p.erro || (ultimaPrevia.p.vazio && !ultimaPrevia.p.registravel)) return;
     var texto = ultimaPrevia.texto, logs = [];
-    el.innerHTML = '<h2>Aplicando a distribuição…</h2><p class="suave">Isso leva alguns segundos (títulos, cores e membros de cada cartão).</p><pre class="log" id="log"></pre>';
+    el.innerHTML = '<h2>Aplicando a distribuição…</h2><p class="suave">Pode levar um minuto. Não feche a janela até aparecer o botão "Fechar".</p><pre class="log" id="log"></pre>';
     var elLog = document.getElementById('log');
     var log = function (m) { logs.push(m); elLog.textContent = logs.join('\n'); elLog.scrollTop = elLog.scrollHeight; };
     try {
       RC.ORIGEM = 'pelo Power-Up, aplicada por ' + eu;
       await RC.trello('POST', '/cards/' + ctx.resumo.id + '/actions/comments', { text: texto });
       log('Regra registrada no RESUMO.');
-      var r = await RC.distribuirPelaRegra(RC.PU.cfg(boardId), log, { somente: ['regra'], diagnostico: true });
+      var r = await RC.distribuirPelaRegra(RC.PU.cfg(boardId), log, { somente: ['regra'] });
       var a = await RC.trello('GET', '/cards/' + ctx.resumo.id + '/actions', { filter: 'commentCard', limit: 10 });
       var resp = a.find(function (x) { return /distribuição (aplicada|que seria aplicada)|regra não entendida|nada a distribuir/i.test(x.data.text || ''); });
       var ok = resp && /distribuição (aplicada|que seria aplicada)|nada a distribuir/i.test(resp.data.text);
