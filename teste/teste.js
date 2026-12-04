@@ -66,6 +66,7 @@ RC.trello = async function (method, p, params) {
   }
   if (method === 'POST' && (m = p.match(/^\/cards\/([^/]+)\/idMembers$/))) { const c = cards.find(x => x.id === m[1]); c.idMembers.push(params.value); return []; }
   if (method === 'DELETE' && (m = p.match(/^\/cards\/([^/]+)\/idMembers\/(.+)$/))) { const c = cards.find(x => x.id === m[1]); c.idMembers = c.idMembers.filter(x => x !== m[2]); return []; }
+  if (method === 'POST' && p === '/cards') { const c = { id: id('c'), name: params.name, desc: params.desc || '', labels: String(params.idLabels || '').split(',').filter(Boolean).map(i => rotulos().find(l => l.id === i)), pos: (posN += 1000), idList: params.idList, idMembers: [], cover: null, closed: false }; cards.push(c); return JSON.parse(JSON.stringify(c)); }
   throw new Error('rota não simulada: ' + method + ' ' + p);
 };
 
@@ -74,6 +75,7 @@ const diaBR = delta => { const d = new Date(); d.setDate(d.getDate() + delta); r
 const rotulo = nome => etq[nome] || (etq[nome] = { id: id('e'), name: nome });
 const comentariosDe = c => acoes.filter(a => a.data.card.id === c.id).map(a => a.data.text);
 const ultimo = c => comentariosDe(c).pop() || '';
+const ultimoLote = c => comentariosDe(c).filter(x => RC.RE_LOTE_CONFERENCIA.test(x)).pop() || '';
 const foto = () => JSON.stringify(cards.map(c => [c.name, c.idList, c.labels.map(l => l.name)]));
 const cfg = () => RC.PU.cfg(B.id);
 // quadro zerado: RESUMO de ontem (com a vez principal em Lilian) e, se informada, a regra de hoje
@@ -137,7 +139,8 @@ async function testesV290() {
   await aplicar();
   ok(s.map(c => RC.donoDoTitulo(c.name)).join() === 'Aline,Jessica,Lilian,Aline' && s.every(c => c.idList === L('Decisão Saneadora')), 'alternância alfabética, continuando na coluna');
   ok(s.every(c => pv.san.d.dono[c.id] === RC.donoDoTitulo(c.name)), 'igual à prévia');
-  ok(/Próximo na conferência: Jessica$/.test(ultimo(k.res)) && s[0].idMembers.join() === 'm_aline', 'vez própria e membro');
+  ok(/Próximo na conferência: Jessica$/.test(ultimoLote(k.res)) && s[0].idMembers.join() === 'm_aline', 'vez própria e membro');
+  ok(/^Nada a distribuir/.test(ultimo(k.res)), 'a regra só é dada por atendida depois dos saneadores');
   const mais = saneadores(1, 720); antes = foto(); await RC.distribuirPelaRegra(cfg(), () => {});
   ok(antes === foto() && mais[0].name === n(720), 'marcado depois espera a próxima aplicação');
   comentar(k.res.id, EQ, M('lilian')); await aplicar();
@@ -160,7 +163,7 @@ async function testesV290() {
   await pedir(n(732), 'Jessica', 'isabelecristinadeandrade');
   ok(/Pendência aberta: Jessica deve 1 saneador a Isabele/.test(ultimo(k.res)), 'sem saneador para trocar: pendência');
   s = saneadores(2, 740); comentar(k.res.id, REG, M('lilian')); await aplicar();
-  ok(s.map(c => RC.donoDoTitulo(c.name)).join() === 'Isabele,Isabele' && /Pendência quitada: Jessica deve 1 saneador a Isabele/.test(ultimo(k.res)), 'quitada na distribuição de saneadores');
+  ok(s.map(c => RC.donoDoTitulo(c.name)).join() === 'Isabele,Isabele' && /Pendência quitada: Jessica deve 1 saneador a Isabele/.test(ultimoLote(k.res)), 'quitada na distribuição de saneadores');
   k = cenario(BASE); meu = novoCard('Decisão Saneadora', n(733) + ' · Isabele', [rotulo('Saneadora')]);
   await pedir(n(733), 'Maicon', 'isabelecristinadeandrade');
   ok(/ · Maicon$/.test(meu.name) && /Sem pendência/.test(ultimo(k.res)), 'fora da conferência: sem pendência');
@@ -286,16 +289,17 @@ async function testesTelas() {
   console.log('\n19) Telas');
   const k = cenario(BASE + '\nIsabele: conferência de saneadores'); const s = saneadores(2, 700, RC.ETIQUETA_RODAR);
   const c = novoCard('Decisão', n(901) + ' · Isabele', [rotulo('Decisão')]);
-  async function abrir(script, idCartao) {
+  async function abrir(script, idCartao, quemUsa) {
     const nos = {}, no = () => ({ innerHTML: '', textContent: '', value: '', querySelectorAll: () => [], querySelector: () => null, addEventListener() {} });
     const el = no();
     ctxVm.document = { getElementById: i => i === 'conteudo' ? el : (nos[i] || (nos[i] = no())) };
     let fim;
-    RC.PU.t = { board: async () => ({ id: B.id }), card: async () => ({ id: idCartao || c.id }), member: async () => M('isabele'), closeModal() {}, closePopup() {} };
+    RC.PU.t = { board: async () => ({ id: B.id }), card: async () => ({ id: idCartao || c.id, name: (cards.find(x => x.id === (idCartao || c.id)) || {}).name }), member: async () => M(quemUsa || 'isabele'), closeModal() {}, closePopup() {} };
     RC.PU.ajustarAltura = () => {};
     RC.PU.iniciarTela = (e, mostrar) => { fim = mostrar(); };
     vm.runInContext(fs.readFileSync(path.join(raiz, script), 'utf8'), ctxVm, { filename: script });
     await fim;
+    if (quemUsa) usuario = M(quemUsa);
     return { el, nos };
   }
   let t = await abrir('js/regra.js');
@@ -310,6 +314,43 @@ async function testesTelas() {
   ok(/Decisão Saneadora/.test(t.nos.previa.innerHTML) && t.nos.confirmar.disabled === false, 'prévia da reclassificação');
   await t.nos.confirmar.onclick();
   ok(/Reclassificado/.test(t.el.innerHTML) && c.idList === L('Decisão Saneadora'), 'confirmar reclassifica');
+  const meu = novoCard('Decisão Inicial', n(903) + ' · Gustavo');
+  t = await abrir('js/urgente.js');
+  t.nos.nums.value = n(904); t.nos.nums.oninput();
+  ok(/→ /.test(t.nos.previa.innerHTML) && t.nos.distribuir.disabled === false, 'tela do urgente posterior mostra quem está na vez');
+  await t.nos.distribuir.onclick();
+  ok(/Urgente posterior/.test(t.el.innerHTML), 'confirmar distribui o urgente');
+  t = await abrir('js/devolver.js', meu.id, 'gustavow');
+  ok(/Devolver o processo/.test(t.el.innerHTML), 'tela de devolução para o estagiário');
+  await t.nos.confirmar.onclick();
+  ok(/Processo devolvido/.test(t.el.innerHTML) && !/Gustavo/.test(meu.name), 'confirmar devolve');
+}
+// v3.2.0: urgente posterior e devolução pela tela; a regra só de saneadores não troca a vez dos avulsos
+async function testesAvulsos() {
+  console.log('\n21) Urgente posterior e devolução');
+  rotulo('Urgente');
+  const REGRA = '@board REGRA\nGustavo: iniciais\nAline: 3 decisões\nRestante: Jessica, Lilian\nMaicon: sentença';
+  const k = cenario(REGRA);
+  comentar(k.res.id, '@board Distribuição aplicada (automática, pela extensão)\n\nPróximo na vez (urgentes fora do horário): Jessica', M('quintavaradefamilia'));
+  comentar(k.res.id, '@board REGRA\nIsabele: conferência de saneadores\nAusente hoje:', M('lilian'));
+  usuario = M('maiconz'); RC.ORIGEM = 'pelo Power-Up';
+  let ctx = await RC.PU.contexto(B.id);
+  ok(ctx.regraVigente.restante.join() === 'Jessica,Lilian' && ctx.regraVigente.conferencia[0].pessoa === 'Isabele', 'regra só de saneadores não apaga a distribuição do dia');
+  const p = RC.PU.previaUrgente(ctx, 'proc ' + n(960) + ' e ' + n(961) + ', ' + n(960));
+  ok(p.nums.length === 2 && p.linhas[0].dono === 'Jessica' && p.linhas[1].dono === 'Lilian', 'prévia: segue a vez, sem repetir número');
+  comentar(k.res.id, RC.PU.comandoUrgente(p.nums));
+  await RC.distribuirPelaRegra(cfg(), () => {}, { somente: ['urgente'] });
+  const u1 = cards.find(c => c.name === n(960) + ' · Jessica'), u2 = cards.find(c => c.name === n(961) + ' · Lilian');
+  ok(u1 && u2 && u1.idList === L('Urgentes'), 'cartões criados em Urgentes como na prévia');
+  const antes = foto(); usuario = M('quintavaradefamilia');
+  await RC.distribuirPelaRegra(cfg(), () => {}, { somente: ['urgente'] });
+  ok(foto() === antes, 'a extensão não repete o urgente já atendido');
+  ok(/já está com Jessica/.test(RC.PU.previaUrgente(await RC.PU.contexto(B.id), n(960)).linhas[0].texto), 'prévia avisa quem já está com o processo');
+  const g = novoCard('Decisão Inicial', n(962) + ' · Gustavo', [], '');
+  ok(RC.PU.ehEstagiario('Gustavo') && !RC.PU.ehEstagiario('Lilian'), 'só o estagiário devolve');
+  usuario = M('gustavow'); comentar(k.res.id, RC.PU.comandoDevolucao(n(962)));
+  await RC.distribuirPelaRegra(cfg(), () => {}, { somente: ['devolucao'] });
+  ok(/ · (Jessica|Lilian)$/.test(g.name) && comentariosDe(k.res).some(x => x.indexOf('Devolução ' + n(962) + ' (estagiário Gustavo)') === 0), 'devolução vai para o próximo do "Restante"');
 }
 
 // ------------------------------------------------------------ quadro de partida
@@ -416,6 +457,7 @@ for (let i = 1; i <= 3; i++) novoCard('Urgentes', n(600 + i));
   testesMotores();
   await testesTelas();
   await testesRegraSemFila();
+  await testesAvulsos();
 
   console.log(falhas ? '\n' + falhas + ' FALHA(S)' : '\nTudo certo.');
   process.exit(falhas ? 1 : 0);

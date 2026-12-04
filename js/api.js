@@ -131,8 +131,12 @@ RC.PU.contexto = async function (boardId) {
     if (rg) { ctx.regraAnteriorTexto = rg.data.text; break; }
   }
   // regra que o motor usaria agora: a deste RESUMO ou, sem nenhuma nele, a mais recente de outro
-  try { ctx.regraVigente = rh ? ctx.regraHoje : (ctx.regraAnteriorTexto ? RC.lerRegra(ctx.regraAnteriorTexto, RC.PU.equipe(), { outroDia: true }) : null); }
-  catch (e) { ctx.regraVigente = null; }
+  try {
+    var daRegra = rh ? ctx.acoes : (porResumo[(ctx.resumos.slice(0, 6).find(function (r) { return ultimaRegra(porResumo[r.id] || []); }) || {}).id] || []);
+    var textos = daRegra.map(function (a) { return a.data.text || ''; }).filter(function (x) { return RC.RE_REGRA.test(x); });
+    var ultima = rh ? ctx.regraHoje : (ctx.regraAnteriorTexto ? RC.lerRegra(ctx.regraAnteriorTexto, RC.PU.equipe(), { outroDia: true }) : null);
+    ctx.regraVigente = RC.regraDosAvulsos(ultima, textos, RC.PU.equipe(), !rh || !ctx.ehHoje);
+  } catch (e) { ctx.regraVigente = null; }
   ctx.vez = RC.lerProximo(ctx.acoes.filter(nossos).map(function (a) { return a.data.text; })) || ctx.vezAnterior;
   ctx.cards = await RC.trello('GET', '/boards/' + b.id + '/cards', { filter: 'open', fields: 'name,desc,labels,pos,idList,idMembers' });
   return ctx;
@@ -312,6 +316,33 @@ RC.PU.respostaCompensacao = async function (resumoId, num) {
   var a = await RC.trello('GET', '/cards/' + resumoId + '/actions', { filter: 'commentCard', limit: 30 });
   var r = a.find(function (x) { return (x.data.text || '').indexOf('feita – ' + num) >= 0; });
   return r ? r.data.text : null;
+};
+
+// ---------------------------------------------------------------- urgente posterior e devolução
+RC.PU.ehEstagiario = function (nome) {
+  return !!nome && (CONFIG.estagiarios || []).some(function (x) { return RC.norm(x) === RC.norm(nome); });
+};
+RC.PU.numerosDe = function (texto) {
+  var todos = String(texto || '').match(new RegExp(RC.NUM_RE.source, 'g')) || [];
+  return todos.filter(function (n, i) { return todos.indexOf(n) === i && !/^0000000-00\./.test(n); });
+};
+RC.PU.comandoUrgente = function (nums) { return 'URGENTE POSTERIOR\n' + nums.join('\n'); };
+RC.PU.comandoDevolucao = function (num) { return 'devolver ' + num + ' para redistribuição'; };
+// Para quem cada número iria agora, sem alterar nada.
+RC.PU.previaUrgente = function (ctx, texto) {
+  if (!ctx.resumo) return { erro: 'Não há nenhum cartão "RESUMO DO DIA" no quadro.' };
+  var nums = RC.PU.numerosDe(texto);
+  if (!nums.length) return { nums: [], linhas: [] };
+  var estado = { regra: ctx.regraVigente, vez: ctx.vez, pend: ctx.pend.slice() };
+  return { nums: nums, semRegra: !ctx.regraVigente, linhas: nums.map(function (num) {
+    var c = ctx.cards.find(function (x) { return RC.PU.numDe(x.name) === num; });
+    var dono = c && RC.donoDoTitulo(c.name);
+    if (dono) return { num: num, texto: 'já está com ' + dono + ' (' + ctx.nomeLista[c.idList] + '). Nada muda.' };
+    if (!ctx.regraVigente) return { num: num, texto: 'aguarda a regra do dia.' };
+    var tipo = (c && RC.tipoDoCartao(ctx.nomeLista[c.idList], c.labels)) || 'urgente';
+    var at = RC.atribuirUm({ id: c ? c.id : num, num: num, tipo: tipo, card: c, especial: c ? RC.especialDoCartao(c, RC.PU.equipe(), tipo) : null }, estado);
+    return { num: num, dono: at.dono, texto: at.dono ? '→ ' + at.dono + (c ? '' : ' (cartão novo em Urgentes)') : (at.nota || 'ninguém na vez') };
+  }) };
 };
 
 // ---------------------------------------------------------------- utilidades de tela

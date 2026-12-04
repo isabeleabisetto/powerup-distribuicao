@@ -169,6 +169,31 @@ RC.parseDataBR = function (s) {
   return new Date(+m[3], +m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)).getTime();
 };
 
+// Próximo dia útil depois de "de" (seg–sex, fora os feriados), em dd/mm/aaaa.
+RC.proximoDiaUtil = function (feriados, de) {
+  var d = new Date((de || new Date()).getTime());
+  do { d.setDate(d.getDate() + 1); } while (d.getDay() === 0 || d.getDay() === 6 || RC.ehFeriado(d, feriados));
+  return RC.dd(d.getDate()) + '/' + RC.dd(d.getMonth() + 1) + '/' + d.getFullYear();
+};
+// v3.1.1: data gravada pela busca automática. Do meio-dia em diante ela prepara o próximo dia útil; antes, o próprio dia.
+RC.dataDaAutomatica = function (feriados, quando) {
+  var d = quando || new Date();
+  if (d.getHours() >= 12) return RC.proximoDiaUtil(feriados, d);
+  return RC.dd(d.getDate()) + '/' + RC.dd(d.getMonth() + 1) + '/' + d.getFullYear();
+};
+
+// v3.1.2: dia para o qual a busca trabalha. Do meio-dia em diante é o dia seguinte (a busca de domingo à noite
+// prepara a segunda); antes, o próprio dia. Com "só em dias úteis", ela só roda se esse dia for útil.
+RC.diaAtendido = function (quando) {
+  var d = new Date((quando || new Date()).getTime());
+  if (d.getHours() >= 12) d.setDate(d.getDate() + 1);
+  return d;
+};
+RC.buscaTemExpediente = function (feriados, quando) {
+  var d = RC.diaAtendido(quando);
+  return !(d.getDay() === 0 || d.getDay() === 6 || RC.ehFeriado(d, feriados));
+};
+
 RC.pool = async function (itens, n, fn) {
   var i = 0;
   var workers = Array.from({ length: Math.min(n, itens.length) }, async function () {

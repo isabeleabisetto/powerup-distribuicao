@@ -13,11 +13,18 @@
       var nome = await pessoaAtual(t), botoes = [];
       if (!nome) return botoes;
       var distribui = RC.PU.podeDistribuir(nome);
+      botoes.push({
+        icon: icone('troca'),
+        text: 'Urgente posterior',
+        callback: function (t2) {
+          return t2.modal({ title: 'Urgente posterior', url: './urgente.html?v=3.2.0', fullscreen: false, height: 520 });
+        }
+      });
       if (distribui) botoes.push({
         icon: icone('regra'),
         text: 'Regra do dia',
         callback: function (t2) {
-          return t2.modal({ title: 'Regra do dia', url: './regra.html', fullscreen: true });
+          return t2.modal({ title: 'Regra do dia', url: './regra.html?v=3.2.0', fullscreen: true });
         }
       });
       if (RC.PU.podeMarcarMinuta(nome)) botoes.push({
@@ -60,6 +67,11 @@
         var nome = await pessoaAtual(t), card = null;
         try { card = await t.card('name'); } catch (e) { /* sem o título, só quem distribui vê */ }
         var dono = card && (RC.pessoaDaEquipe(RC.donoDoTitulo(card.name), RC.PU.equipe()));
+        if (dono && dono === nome && RC.PU.ehEstagiario(nome)) botoes.push({
+          icon: icone('troca'),
+          text: 'Devolver para redistribuição',
+          callback: function (t2) { return t2.popup({ title: 'Devolver para redistribuição', url: './devolver.html?v=3.2.0', height: 260 }); }
+        });
         if (nome && (RC.PU.podeDistribuir(nome) || dono === nome)) botoes.push({
           icon: icone('troca'),
           text: 'Reclassificar',

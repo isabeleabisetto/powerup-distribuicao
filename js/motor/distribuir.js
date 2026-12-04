@@ -818,6 +818,35 @@ RC.reclassificar = async function (cfg, pedido, log) {
   return { plano: P, texto: texto };
 };
 
+// v3.2.0: urgente posterior, devolução, complementar e compensação seguem a distribuição inicial do dia.
+// Uma regra posterior que não diz quem recebe (ex.: só conferência de saneadores) não a substitui: dela valem
+// apenas as ausências e quem confere.
+RC.regraDosAvulsos = function (ultima, textos, equipe, outroDia) {
+  if (!ultima) return ultima;
+  var recebeUrgente = function (r) { return !!(r.restante.length || r.claims.urgente || r.cotas.some(function (q) { return q.tipo === 'urgente'; })); };
+  var distribuiTipos = function (r) { return !!(r.restante.length || r.ordemClaims.length || r.cotas.length); };
+  if (recebeUrgente(ultima)) return ultima;
+  var lidas = [];
+  (textos || []).forEach(function (t) { try { lidas.push(RC.lerRegra(t, equipe, { outroDia: !!outroDia })); } catch (e) { /* regra com erro não serve de base */ } });
+  lidas.reverse();
+  var base = lidas.find(recebeUrgente) || (distribuiTipos(ultima) ? null : lidas.find(distribuiTipos));
+  if (!base) return ultima;
+  var presente = function (p) { return !RC.estaAusente(ultima, p); };
+  var uniao = function (a, b) { return a.concat(b.filter(function (x) { return a.indexOf(x) < 0; })); };
+  base.restante = base.restante.filter(presente);
+  base.cotas = base.cotas.filter(function (q) { return presente(q.pessoa); });
+  base.ordemClaims = base.ordemClaims.filter(function (t) {
+    base.claims[t] = base.claims[t].filter(presente);
+    if (!base.claims[t].length) delete base.claims[t];
+    return !!base.claims[t];
+  });
+  base.conferencia = (ultima.conferencia.length ? ultima.conferencia : base.conferencia).filter(function (x) { return presente(x.pessoa); });
+  base.ausentes = uniao(ultima.ausentes, base.ausentes);
+  base.ausentesHoje = uniao(ultima.ausentesHoje, base.ausentesHoje);
+  base.citados = uniao(base.citados, ultima.citados);
+  return base;
+};
+
 // ---------------------------------------------------------------- ciclo completo
 RC.distribuirPelaRegra = async function (cfg, log, opts) {
   opts = opts || {};
@@ -891,7 +920,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
     if (RC.RE_REGRA.test(acoes[i].data.text || '')) { regraAc = acoes[i]; break; }
   }
   var depoisDaRegra = regraAc ? acoes.slice(acoes.indexOf(regraAc) + 1) : [];
-  var regra = null, erroRegra = null, vezAnterior = null, regraDeOutroDia = false;
+  var regra = null, erroRegra = null, vezAnterior = null, regraDeOutroDia = false, acoesDaRegra = acoes;
   if (regraAc) { try { regra = RC.lerRegra(regraAc.data.text, equipe, { outroDia: !ehHoje }); } catch (e) { erroRegra = e.message; } }
   else {
     // sem regra neste RESUMO (ex.: à noite, com o RESUMO do dia seguinte já criado): usa a regra mais recente de um RESUMO anterior,
@@ -902,7 +931,7 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       var rg = null;
       for (var j = aco.length - 1; j >= 0; j--) { if (RC.RE_REGRA.test(aco[j].data.text || '')) { rg = aco[j]; break; } }
       if (!rg) continue;
-      try { regra = RC.lerRegra(rg.data.text, equipe, { outroDia: true }); regraDeOutroDia = true; } catch (e) { regra = null; }
+      try { regra = RC.lerRegra(rg.data.text, equipe, { outroDia: true }); regraDeOutroDia = true; acoesDaRegra = aco; } catch (e) { regra = null; }
       vezAnterior = RC.lerProximo(aco.filter(nossos).map(function (x) { return x.data.text; }));
       break;
     }
@@ -1025,6 +1054,10 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       feito.push('nada a distribuir');
     }
   }
+
+  // daqui em diante (o que chega depois) vale a distribuição inicial do dia
+  regra = RC.regraDosAvulsos(regra, acoesDaRegra.map(function (a) { return a.data.text || ''; }).filter(function (t) { return RC.RE_REGRA.test(t); }),
+    equipe, !ehHoje || regraDeOutroDia);
 
   // 2) URGENTE POSTERIOR
   var etiquetas = null;
