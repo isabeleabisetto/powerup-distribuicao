@@ -176,6 +176,16 @@ RC.naAlternancia = function (regra, nome, tipo) {
   var g = RC.grupoDoTipo(regra, tipo) || [];
   return RC.estaNaLista(g, nome) && !RC.estaAusente(regra, nome);
 };
+// v3.2.2: entrou na divisão do dia = recebe algum tipo na regra (quantidade, tipo ou "Restante"); no saneador, também
+// vale estar em conferência. Só "sentença" ou só conferência (para os demais tipos) não conta. Quem não entrou recebe
+// o vinculado/pedido sem troca e sem pendência.
+RC.entrouNaDivisao = function (regra, nome, tipo) {
+  if (!regra || RC.estaAusente(regra, nome)) return false;
+  if (RC.estaNaLista(regra.restante, nome)) return true;
+  if (regra.ordemClaims.some(function (t) { return RC.estaNaLista(regra.claims[t], nome); })) return true;
+  if (regra.cotas.some(function (q) { return RC.norm(q.pessoa) === RC.norm(nome); })) return true;
+  return tipo === 'saneador' && RC.naConferencia(regra, nome);
+};
 // Saneador: basta estar marcado em conferência hoje (mesmo sozinho).
 RC.naConferencia = function (regra, nome) {
   return RC.grupoConferencia(regra).some(function (x) { return RC.norm(x.pessoa) === RC.norm(nome); });
@@ -341,7 +351,9 @@ RC.especialDoCartao = function (card, equipe, tipo) {
 // o cartão vai assim mesmo e abre a pendência "<assessor> deve 1 <tipo> a <quem pediu>".
 // Nunca dá em troca cartão de coluna de fase (inclusive "Minutando") nem cartão com vínculo/pedido/compensação anterior.
 RC.RE_CMD_COMPENSACAO = /^\s*(?:@board\s*)?compensa[çc][ãa]o\s*:?\s*(\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4})(.*)$/i;
+RC.MOTIVO_ED_SENTENCA = 'ED de sentença';   // v3.2.1: passa o cartão a quem fez a sentença, sem compensação
 RC.MOTIVOS_COMPENSACAO = [
+  { re: /\b(ed|eds|embargos?)( de declaracao)?( (de|da|a|na|em))? sentenca/, nome: RC.MOTIVO_ED_SENTENCA },
   { re: /vincul/, nome: 'vinculado' },
   { re: /saneador|ajuste/, nome: 'ajuste de saneador' },
   { re: /reconsider/, nome: 'reconsideração' },
@@ -360,7 +372,7 @@ RC.lerComandoCompensacao = function (linha, equipe) {
     if (/^(ed|eds|por|de|da|do|a|o|e|com)$/.test(palavras[i])) continue;
     alvo = RC.pessoaDaEquipe(palavras[i], equipe);
   }
-  if (!mot) return { num: num, erro: 'motivo não reconhecido (use vinculado, ED, reconsideração, retratação ou ajuste de saneador)' };
+  if (!mot) return { num: num, erro: 'motivo não reconhecido (use vinculado, ED, ED de sentença, reconsideração, retratação ou ajuste de saneador)' };
   if (!alvo) return { num: num, erro: 'não reconheci o assessor (escreva o nome no fim, ex.: "minutada por Lilian")' };
   return { num: num, motivo: mot.nome, alvo: alvo };
 };
@@ -715,16 +727,17 @@ RC.planoReclassificacao = function (q, pedido) {
   var num = (card.name.match(RC.NUM_RE) || [])[0];
   if (!num) return { erro: 'O título do cartão não tem número de processo.' };
   var col = q.nomeLista[card.idList] || '';
-  if (RC.COLS_DIST.map(RC.norm).indexOf(RC.norm(col)) < 0) return { erro: 'O cartão está na coluna "' + col + '". A reclassificação vale só para as colunas de tipo.' };
+  var colsOk = pedido.peloComentario ? RC.COLS_DIST.concat([RC.LISTA_MINUTANDO, RC.LISTA_SANEADORES]) : RC.COLS_DIST;
+  if (colsOk.map(RC.norm).indexOf(RC.norm(col)) < 0) return { erro: 'O cartão está na coluna "' + col + '". A reclassificação vale só para as colunas de tipo.' };
   var titulo = RC.donoDoTitulo(card.name);
   var B = RC.pessoaDaEquipe(titulo, q.equipe) || titulo, autor = pedido.autor;
   if (!autor) return { erro: 'Não reconheci você na equipe.' };
   if (!pedido.distribuidor && RC.norm(B) !== RC.norm(autor)) return { erro: 'Só quem está com o cartão ou quem distribui pode reclassificar. Este cartão está com ' + (B || 'ninguém') + '.' };
   if (!RC.DESTINOS_RECLASS[pedido.destino]) return { erro: 'Escolha para o que reclassificar.' };
-  var tipo = RC.tipoDoCartao(col, card.labels);
+  var tipo = pedido.peloComentario ? RC.tipoDoPedido(col, card.labels) : RC.tipoDoCartao(col, card.labels);
   var P = { num: num, card: card, autor: autor, anterior: B, destino: pedido.destino, dono: null, membro: null, lista: null,
-    adicionar: [], troca: null, pendencia: null, linhas: [], nota: '' };
-  P.cabecalho = 'Reclassificado: ' + num + ' – ' + RC.ROTULO_TIPO[tipo] + ' → ' + RC.DESTINOS_RECLASS[pedido.destino] + ' (por ' + autor + ')';
+    adicionar: [], linhas: [], nota: '' };
+  P.cabecalho = 'Reclassificado: ' + num + ' – ' + (RC.ROTULO_TIPO[tipo] || col) + ' → ' + RC.DESTINOS_RECLASS[pedido.destino] + ' (por ' + autor + ')';
   if (pedido.destino === 'saneador') {
     P.lista = RC.LISTA_SANEADORES; P.adicionar = ['Saneadora', RC.ETIQUETA_RODAR]; P.sistema = true;
   } else if (pedido.destino === 'sentenca') {
@@ -746,44 +759,23 @@ RC.planoReclassificacao = function (q, pedido) {
       if (ausente) P.nota = V + ' está em "Ausentes" na regra do dia – ' + (B ? 'fica com ' + B : 'fica sem responsável') + '.';
       else {
         P.dono = V;
-        if (!B) P.nota = 'ED vai para ' + V + ', que fez a sentença (o cartão estava sem responsável: sem compensação).';
-        else if (RC.norm(B) === RC.norm(V)) P.nota = 'ED continua com ' + V + ', que fez a sentença.';
-        else RC.compensarEdDeSentenca(q, P, V, B);
-        if (RC.ausenteHoje(q.regra, V)) P.nota = (P.nota ? P.nota + '\n' : '') + RC.avisoAusenteHoje(V);
+        // v3.2.1: ED de sentença não gera troca nem pendência (quase nunca há outro ED de sentença para devolver)
+        if (B && RC.norm(B) === RC.norm(V)) P.nota = 'ED continua com ' + V + ', que fez a sentença.';
+        else P.nota = 'ED vai para ' + V + ', que fez a sentença.';
+        if (RC.ausenteHoje(q.regra, V)) P.nota += '\n' + RC.avisoAusenteHoje(V);
       }
     }
     P.membro = P.dono;
+    if (pedido.peloComentario) {     // pedido pelo celular: a resposta precisa conter "feita – <número>" para não repetir
+      var marcar = pedido.arroba || function (x) { return x; };
+      P.cabecalho = 'Reclassificação feita – ' + num + ' (ED de sentença, pedida por ' + autor + '):';
+      P.linhas = ['- ' + num + ' → ' + (P.dono ? marcar(P.dono) : 'sem responsável') + ' (Embargos de Declaração), sem troca e sem pendência.'];
+    }
   }
   if (!q.porNome[RC.norm(P.lista)]) return { erro: 'Sem coluna "' + P.lista + '" no quadro.' };
   return P;
 };
-// Mesma lógica dos ED de decisão: um ED mais recente de V volta para B; sem ele, pendência só se V alterna ED hoje.
-RC.compensarEdDeSentenca = function (q, P, V, B) {
-  var ja = {};
-  q.textosPend.forEach(function (t) {
-    if (!/compensação feita/i.test(t)) return;
-    (String(t).match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { ja[n] = 1; });
-  });
-  var cands = [];
-  RC.COLS_DIST.forEach(function (col) {
-    var l = q.porNome[RC.norm(col)]; if (!l) return;
-    q.cards.filter(function (c) { return c.idList === l.id; }).forEach(function (c) {
-      var n = (c.name.match(RC.NUM_RE) || [c.name])[0], t = RC.donoDoTitulo(c.name);
-      var bloq = (c.labels || []).some(function (lb) { return /^(vinculado|pedido)/.test(RC.norm(lb.name || '')); }) || !!ja[n];
-      cands.push({ id: c.id, num: n, tipo: RC.tipoDoCartao(col, c.labels), dono: RC.pessoaDaEquipe(t, q.equipe) || t, pos: c.pos, card: c, bloqueado: bloq });
-    });
-  });
-  var esc = RC.escolherTroca(cands, 'ed', V, P.card.id);
-  P.linhas = ['Compensação feita – ' + P.num + ' (ED de sentença, reclassificado por ' + P.autor + '):', '- ' + P.num + ' → ' + V + ' (embargos)'];
-  if (esc) {
-    P.troca = esc.cand;
-    P.linhas.push('- em troca: ' + esc.cand.num + ' → ' + B + ' (embargos) – cartão mais recente de ' + V + ' do mesmo tipo');
-  } else if (!q.regra || RC.naAlternancia(q.regra, V, 'ed')) {
-    P.pendencia = { v: V, tipo: 'ed', b: B };
-    P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Pendência aberta: ' + RC.textoPend(P.pendencia) + '.');
-  } else P.linhas.push('- ' + V + ' não tem embargos para trocar.', 'Sem pendência: ' + V + (RC.ausenteHoje(q.regra, V) ? ' está ausente hoje.' : ' está fora da alternância de embargos hoje.'));
-};
-// Executa. Retorna {erro} ou {plano, texto}. Sem compensação para Saneador e Sentença: quem recebeu fica com um a menos.
+// Executa. Retorna {erro} ou {plano, texto}. Nenhum destino gera compensação: quem estava com o cartão fica com um a menos.
 RC.reclassificar = async function (cfg, pedido, log) {
   log = log || function () {};
   var q = await RC.lerQuadro(cfg);
@@ -805,12 +797,6 @@ RC.reclassificar = async function (cfg, pedido, log) {
     if (idLista !== P.card.idList) { params.idList = idLista; params.pos = 'bottom'; }
     await RC.trello('PUT', '/cards/' + P.card.id, params);
     await RC.pintarCapa(P.card.id, P.dono);
-    if (P.troca) {
-      await RC.trello('PUT', '/cards/' + P.troca.id, { name: P.troca.num + ' · ' + P.anterior, idMembers: RC.membrosCom(q, P.troca.card, P.anterior).join(',') });
-      await RC.pintarCapa(P.troca.id, P.anterior);
-      await RC.trello('POST', '/cards/' + P.card.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + P.troca.num + ' – motivo: ED de sentença\n(reclassificação por ' + P.autor + ': ' + P.num + ' → ' + P.dono + '; em troca ' + P.troca.num + ' → ' + P.anterior + ')' });
-      await RC.trello('POST', '/cards/' + P.troca.id + '/actions/comments', { text: 'COMPENSAÇÃO: com ' + P.num + ' – motivo: ED de sentença\n(reclassificação: este cartão passou de ' + P.dono + ' para ' + P.anterior + ')' });
-    }
   }
   var texto = (q.sim ? RC.SIM : '') + [P.cabecalho].concat(P.nota ? [P.nota] : [], P.linhas).join('\n');
   await RC.trello('POST', '/cards/' + q.resumo.id + '/actions/comments', { text: texto });
@@ -1223,13 +1209,25 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
       var donoP = RC.pessoaDaEquipe(donoAtual(cardP), equipe) || donoAtual(cardP);
       if (!autorC || RC.norm(donoP) !== RC.norm(autorC)) { await recusaC('só quem está com o cartão pode pedir a compensação (o cartão está com ' + (donoP || 'ninguém') + ').'); continue; }
       if (RC.norm(V) === RC.norm(autorC)) { await recusaC('o assessor indicado é você mesmo.'); continue; }
+      if (cmd.motivo === RC.MOTIVO_ED_SENTENCA) {     // v3.2.1: mesmo efeito do botão "Reclassificar", sem compensação
+        var rEd = await RC.reclassificar(cfg, { cardId: cardP.id, destino: 'edsentenca', autor: autorC, distribuidor: false, sentenciante: V, peloComentario: true, arroba: arroba }, log);
+        if (rEd.erro) { await recusaC(rEd.erro); continue; }
+        if (!sim) {     // atualiza a leitura em memória para os comandos seguintes do mesmo ciclo
+          cardP.name = numC + (rEd.plano.dono ? ' · ' + rEd.plano.dono : '');
+          var lEd = porNome[RC.norm(rEd.plano.lista)]; if (lEd) cardP.idList = lEd.id;
+        }
+        jaCompensados[numC] = 1;
+        feito.push('ED de sentença ' + numC + ' → ' + (rEd.plano.dono || 'sem responsável') + ' (sem compensação)');
+        continue;
+      }
       if (RC.estaDeFerias(regra, V)) { await recusaC(RC.msgFerias(V)); continue; }
       var tipoP = RC.tipoDoPedido(colP, cardP.labels);
       if (!tipoP) { await recusaC('não consegui saber o tipo do processo pela coluna nem pela etiqueta.'); continue; }
       var urgenteP = tipoP === 'urgente' || RC.norm(colP) === 'urgentes' || RC.temEtiqueta(cardP, ['Urgente']);
       if (urgenteP && RC.ausenteHoje(regra, V)) { await recusaC(RC.msgFerias(V)); continue; }
       var cands = RC.candidatosTroca(porNome, cardsTodos, equipe, donoAtual, jaCompensados);
-      var esc = RC.escolherTroca(cands, tipoP, V, cardP.id);
+      var foraDivisao = !!regra && !RC.entrouNaDivisao(regra, V, tipoP);     // v3.2.2: sem troca e sem pendência
+      var esc = foraDivisao ? null : RC.escolherTroca(cands, tipoP, V, cardP.id);
       var itemP = { id: cardP.id, num: numC, card: cardP };
       await gravarDono(itemP, V); await ajustarCartao(cardP, V); houveGravacao = true;
       jaCompensados[numC] = 1;
@@ -1247,11 +1245,12 @@ RC.distribuirPelaRegra = async function (cfg, log, opts) {
           '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
           '- em troca: ' + esc.cand.num + ' → ' + arroba(autorC) + ' (' + tipoT + ') – ' + (esc.via === 'mesmo tipo' ? 'cartão mais recente de ' + V + ' do mesmo tipo' : 'sem ' + info.singular + ' de ' + V + ' para trocar: decisão ↔ cumprimento')];
       } else if (regra && !alterna) {   // v2.9.0: fora da alternância → vai sem pendência
-        var porque = RC.ausenteHoje(regra, V) ? ' está ausente hoje' : ' está fora da alternância de ' + info.plural + ' hoje';
-        if (!sim) await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO pedida por ' + autorC + ' – motivo: ' + cmd.motivo + '. Cartão passou para ' + V + '. Sem cartão para trocar e sem pendência (' + V + porque + ').' });
+        var porque = RC.ausenteHoje(regra, V) ? ' está ausente hoje' : foraDivisao ? ' não entrou na divisão de hoje' : ' está fora da alternância de ' + info.plural + ' hoje';
+        if (!sim) await RC.trello('POST', '/cards/' + cardP.id + '/actions/comments', { text: 'COMPENSAÇÃO pedida por ' + autorC + ' – motivo: ' + cmd.motivo + '. Cartão passou para ' + V + '. Sem troca e sem pendência (' + V + porque + ').' });
         linhasC = ['Compensação feita – ' + numC + ' (' + cmd.motivo + ', pedida por ' + autorC + '):',
           '- ' + numC + ' → ' + arroba(V) + ' (' + info.singular + ')',
-          '- ' + V + ' não tem ' + (tipoP === 'decisao' || tipoP === 'cumprimento' ? 'decisão nem cumprimento' : info.singular) + ' para trocar (fora das colunas de fase).',
+          foraDivisao ? '- Sem troca: quem não entrou na divisão do dia não devolve cartão.'
+            : '- ' + V + ' não tem ' + (tipoP === 'decisao' || tipoP === 'cumprimento' ? 'decisão nem cumprimento' : info.singular) + ' para trocar (fora das colunas de fase).',
           'Sem pendência: ' + V + porque + '.'];
       } else {
         var pnova = { v: V, tipo: tipoP, b: autorC };
