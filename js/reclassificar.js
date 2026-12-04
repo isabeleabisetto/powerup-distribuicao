@@ -51,9 +51,8 @@
       if (P.erro) box.innerHTML = aviso('erro', esc(P.erro));
       else {
         var h = 'Vai para a coluna <b>' + esc(P.lista) + '</b>, ' + (P.dono ? 'com <b>' + esc(P.dono) + '</b>.' : 'sem responsável no título.');
-        if (destino !== 'edsentenca' && P.anterior) h += '<br>Sem compensação: ' + esc(P.anterior) + ' fica com um a menos hoje.';
         if (P.nota) h += '<br>' + esc(P.nota);
-        if (P.linhas.length) h += '<br>' + P.linhas.slice(1).map(esc).join('<br>');
+        if (P.anterior && P.dono !== P.anterior) h += '<br>Sem compensação: ' + esc(P.anterior) + ' fica com um a menos hoje.';
         box.innerHTML = aviso('info', h);
         btn.disabled = false;
       }

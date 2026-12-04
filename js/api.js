@@ -285,10 +285,11 @@ RC.PU.previaCompensacao = function (ctx, cardId, autor, V) {
     (String(t).match(new RegExp(RC.NUM_RE.source, 'g')) || []).forEach(function (n) { ja[n] = 1; });
   });
   var cands = RC.candidatosTroca(ctx.porNome, ctx.cards, eq, function (c) { return RC.donoDoTitulo(c.name); }, ja);
-  var esc = RC.escolherTroca(cands, tipo, V, card.id);
+  var foraDivisao = !!ctx.regraVigente && (ausenteHoje || !RC.entrouNaDivisao(ctx.regraVigente, V, tipo));     // v3.2.2
+  var esc = foraDivisao ? null : RC.escolherTroca(cands, tipo, V, card.id);
   var alterna = !!ctx.regraVigente && (tipo === 'saneador' ? RC.naConferencia(ctx.regraVigente, V) : RC.naAlternancia(ctx.regraVigente, V, tipo));
-  var semPendencia = !esc && !!ctx.regraVigente && !alterna;
-  return { num: num, dono: dono, tipo: tipo, troca: esc, semPendencia: semPendencia, ausenteHoje: ausenteHoje, pronto: true, card: card };
+  var semPendencia = !esc && !!ctx.regraVigente && (foraDivisao || !alterna);
+  return { num: num, dono: dono, tipo: tipo, troca: esc, semPendencia: semPendencia, foraDivisao: foraDivisao, ausenteHoje: ausenteHoje, pronto: true, card: card };
 };
 
 // ---------------------------------------------------------------- reclassificação: sugestão de quem fez a sentença embargada

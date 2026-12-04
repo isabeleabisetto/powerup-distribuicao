@@ -18,7 +18,11 @@
     var p = RC.PU.previaCompensacao(ctx, cardId, eu, null);
     if (p.erro) { el.innerHTML = aviso('erro', esc(p.erro)) + '<div class="botoes"><button id="fechar">Fechar</button></div>'; ligarFechar(); return; }
     var opcoesAss = RC.PU.nomes().filter(function (n) { return RC.norm(n) !== RC.norm(eu); })
-      .map(function (n) { return '<option value="' + esc(n) + '">' + esc(n) + '</option>'; }).join('');
+      .map(function (n) {     // v3.2.2: a lista já mostra o que acontece com cada nome
+        var pv = RC.PU.previaCompensacao(ctx, cardId, eu, n);
+        var marca = pv.erro ? ' (ausente hoje: combinar com quem distribui)' : pv.foraDivisao ? ' (não entrou hoje: sem compensação)' : '';
+        return '<option value="' + esc(n) + '">' + esc(n + marca) + '</option>';
+      }).join('');
     var opcoesMot = RC.PU.MOTIVOS.map(function (m) { return '<option value="' + esc(m.valor) + '">' + esc(m.rotulo) + '</option>'; }).join('');
     el.innerHTML =
       '<p>Processo <span class="processo">' + esc(p.num) + '</span><br><span class="suave">Hoje com você (' + esc(eu) + ').</span></p>' +
@@ -48,7 +52,7 @@
           '</span> (' + esc(tipoT) + (p.troca.via === 'mesmo tipo' ? ', o mais recente de ' + esc(V) + ' desse tipo' :', porque ' + esc(V) + ' não tem ' + esc(RC.nomeTipo(p.tipo)) + ' para trocar') + ').');
         btn.disabled = !motivo;
       } else if (p.semPendencia) {
-        box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, sem cartão em troca e <b>sem pendência</b>' + (p.ausenteHoje ? '.' : ': ' + esc(V) + ' está fora da alternância de ' + esc(RC.nomeTipo(p.tipo, true)) + ' hoje.'));
+        box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, sem cartão em troca e <b>sem pendência</b>' + (p.ausenteHoje ? '.' : p.foraDivisao ? ': ' + esc(V) + ' não entrou na divisão de hoje.' : ': ' + esc(V) + ' está fora da alternância de ' + esc(RC.nomeTipo(p.tipo, true)) + ' hoje.'));
         btn.disabled = !motivo;
       } else {
         box.innerHTML = aviso('atencao', 'Este processo vai para <b>' + esc(V) + '</b>, mas ' + esc(V) + ' não tem cartão do mesmo tipo para trocar agora. Fica a pendência "' +
